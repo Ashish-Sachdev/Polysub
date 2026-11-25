@@ -54,6 +54,7 @@ test('every referenced file exists', () => {
     'audio/classifier.js',
     'audio/scheduler.js',
     'audio/streamer.js',
+    'audio/buffer.js',
     'srt.js',
     'vocab.js',
     'icons/icon-16.png',

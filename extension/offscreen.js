@@ -1,11 +1,17 @@
 import { FrameClassifier } from './audio/classifier.js';
 import { Streamer, normWord } from './audio/streamer.js';
+import { keepAfterFlush } from './audio/buffer.js';
 import { nextJob } from './audio/scheduler.js';
 import { looksLikeHallucination } from './text.js';
 import { DEFAULT_SETTINGS, getLanguage } from './languages.js';
 import { createTranscriber, createTranslator } from './inference-client.js';
 
 const SAMPLE_RATE = 16000;
+// On CPU every pass re-reads the whole buffer, so keep it short to keep passes fast.
+const STREAM_THRESHOLDS = {
+  webgpu: { trimSec: 10, forcedTrimSec: 15, hardCapSec: 20 },
+  wasm: { trimSec: 6, forcedTrimSec: 10, hardCapSec: 14 }
+};
 
 let stream = null;
 let playbackContext = null;
@@ -147,7 +153,8 @@ async function runPass(mySession) {
   const latency = performance.now() - t0;
   if (mySession !== session) return;
   passLatencyMs = passLatencyMs === 0 ? latency : 0.7 * passLatencyMs + 0.3 * latency;
-  if (!looksLikeHallucination(output.text, speechSec)) {
+  // The classifier can under-count speech; never judge the word rate on less than half the buffer.
+  if (!looksLikeHallucination(output.text, Math.max(speechSec, length / SAMPLE_RATE / 2))) {
     const { events, trimToSec } = streamer.update({
       chunks: output.chunks,
       bufferStartSec: bufferStartSample / SAMPLE_RATE,
@@ -160,7 +167,7 @@ async function runPass(mySession) {
   } else if (flush) {
     handleEvents(streamer.reset());
   }
-  if (flush) buffer = buffer.slice(-2);
+  if (flush) buffer = keepAfterFlush(buffer, bufferStartSample + length);
   if (stats) {
     stats.passMs = Math.round(latency);
     stats.bufferSec = Number((length / SAMPLE_RATE).toFixed(1));
@@ -204,7 +211,7 @@ async function loop(mySession) {
   try {
     while (mySession === session) {
       if (streamer) handleEvents(streamer.tick(performance.now(), passLatencyMs));
-      if (trailingSilenceMs >= 2000 && buffer.length > 0 && streamer && streamer.line.words.length === 0 && streamer.tentative.length === 0) buffer = [];
+      if (trailingSilenceMs >= 2000 && buffer.length > 0 && speechMsInBuffer() < 300 && streamer && streamer.line.words.length === 0 && streamer.tentative.length === 0) buffer = [];
       const job = nextJob({ words: wordJobs.length, passDue: passDue(), captions: captionJobs.length, lastJob });
       if (!job) {
         await new Promise((resolve) => {
@@ -267,6 +274,7 @@ async function start(streamId, rawSettings) {
   stats = { device: null, adapter: '', model: settings.modelSize, passMs: null, bufferSec: null, lagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null };
   getTranscriber(settings.modelSize).then(async (loaded) => {
     transcriber = loaded;
+    streamer = new Streamer(STREAM_THRESHOLDS[loaded.device] ?? STREAM_THRESHOLDS.wasm);
     stats.model = loaded.modelSize;
     if (settings.showTranslation) {
       try {

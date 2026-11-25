@@ -137,9 +137,8 @@ async function main() {
 
       const text = captions.map((c) => c.text).join(' ');
       const wer = wordErrorRate(testCase.reference, text);
-      const avgLatency = Math.round(captions.reduce((s, c) => s + c.latencyMs, 0) / captions.length);
 
-      console.log(`[${testCase.language}] ${captions.length} caption(s), avg latency ${avgLatency} ms, WER ${wer.toFixed(2)}`);
+      console.log(`[${testCase.language}] ${captions.length} caption(s), WER ${wer.toFixed(2)}`);
       console.log(`[${testCase.language}] "${text}"`);
 
       check(captions.every((c) => c.end > c.start && c.start >= 0), `[${testCase.language}] caption times are ordered`);

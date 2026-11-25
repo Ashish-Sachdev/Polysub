@@ -302,3 +302,19 @@ test('reset closes the open line', () => {
   assert.equal(live.committedText, '');
   assert.equal(live.tentative, '');
 });
+
+test('thresholds are configurable', () => {
+  const s = new Streamer({ trimSec: 6, forcedTrimSec: 10, hardCapSec: 14 });
+  const chunks = [seg('a b c d e f g h i j', 0, null)];
+  s.update({ chunks, bufferStartSec: 0, bufferSec: 10.5, nowMs: 0 });
+  const second = s.update({ chunks, bufferStartSec: 0, bufferSec: 10.5, nowMs: 1000 });
+  assert.ok(Math.abs(second.trimToSec - 10.5) < 1e-9);
+});
+
+test('segment trim does not cut into the next segment', () => {
+  const s = new Streamer();
+  const chunks = [seg('Bonjour tout le monde.', 0, 2.4), seg('Comment ça va', 2.1, null)];
+  s.update({ chunks, bufferStartSec: 0, bufferSec: 11, nowMs: 0 });
+  const second = s.update({ chunks, bufferStartSec: 0, bufferSec: 11, nowMs: 1000 });
+  assert.equal(second.trimToSec, 2.1);
+});

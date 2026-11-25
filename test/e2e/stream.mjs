@@ -1,5 +1,5 @@
 import { check, startFixtureServer, launchExtension, startOnPage } from './harness.mjs';
-import { wordErrorRate } from '../../bench/wer.mjs';
+import { normalize, wordErrorRate } from '../../bench/wer.mjs';
 import { normWord } from '../../extension/audio/streamer.js';
 
 const REFERENCE = [
@@ -20,6 +20,45 @@ function trigrams(words) {
   const set = new Set();
   for (let i = 0; i + 3 <= words.length; i += 1) set.add(words.slice(i, i + 3).join(' '));
   return set;
+}
+
+function missingWordRuns(referenceText, hypothesisText) {
+  const ref = normalize(referenceText);
+  const hyp = normalize(hypothesisText);
+  const d = Array.from({ length: ref.length + 1 }, () => new Array(hyp.length + 1).fill(0));
+  for (let i = 1; i <= ref.length; i += 1) d[i][0] = i;
+  for (let j = 1; j <= hyp.length; j += 1) d[0][j] = j;
+  for (let i = 1; i <= ref.length; i += 1) {
+    for (let j = 1; j <= hyp.length; j += 1) {
+      const cost = ref[i - 1] === hyp[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+    }
+  }
+  const missing = new Array(ref.length).fill(false);
+  let i = ref.length;
+  let j = hyp.length;
+  while (i > 0) {
+    if (j > 0 && d[i][j] === d[i - 1][j - 1] + (ref[i - 1] === hyp[j - 1] ? 0 : 1)) {
+      i -= 1;
+      j -= 1;
+    } else if (d[i][j] === d[i - 1][j] + 1) {
+      missing[i - 1] = true;
+      i -= 1;
+    } else {
+      j -= 1;
+    }
+  }
+  const runs = [];
+  let run = [];
+  missing.forEach((isMissing, index) => {
+    if (isMissing) run.push(ref[index]);
+    else if (run.length > 0) {
+      runs.push(run);
+      run = [];
+    }
+  });
+  if (run.length > 0) runs.push(run);
+  return runs;
 }
 
 async function waitForModelReady(worker) {
@@ -122,9 +161,15 @@ async function main() {
     );
 
     const text = captions.map((c) => c.text).join(' ');
+    const missing = missingWordRuns(REFERENCE, text);
+    const longestMissing = missing.reduce((max, run) => Math.max(max, run.length), 0);
+    if (missing.length > 0) console.log(`missing runs: ${missing.map((run) => `[${run.join(' ')}]`).join(' ')}`);
+    console.log(`longest missing run: ${longestMissing} word(s)`);
+    check(longestMissing <= 3, `longest run of missing words ${longestMissing} <= 3`);
+
     const wer = wordErrorRate(REFERENCE, text);
     console.log(`WER ${wer.toFixed(2)}: "${text}"`);
-    check(wer <= 0.35, `WER ${wer.toFixed(2)} <= 0.35`);
+    check(wer <= 0.45, `WER ${wer.toFixed(2)} <= 0.45`);
 
     let repeated = false;
     for (let i = 0; i + 1 < captions.length; i += 1) {

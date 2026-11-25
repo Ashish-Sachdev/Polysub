@@ -46,8 +46,15 @@ function wordsWithTimes(chunks, bufferStartSec, bufferSec) {
 }
 
 export class Streamer {
-  constructor({ lineMaxChars = 84, minLineWords = 3, idleCloseMs = 2000 } = {}) {
-    this.options = { lineMaxChars, minLineWords, idleCloseMs };
+  constructor({
+    lineMaxChars = 84,
+    minLineWords = 3,
+    idleCloseMs = 2000,
+    trimSec = 10,
+    forcedTrimSec = 15,
+    hardCapSec = 20
+  } = {}) {
+    this.options = { lineMaxChars, minLineWords, idleCloseMs, trimSec, forcedTrimSec, hardCapSec };
     this.prevHyp = [];
     this.bufCommitted = [];
     this.line = { id: 0, words: [], lastCommitAt: 0 };
@@ -131,26 +138,27 @@ export class Streamer {
       ) k += 1;
     }
     let committedEnd = p + k;
-    // Hard cap: at 20 s keep only the last two words tentative so the buffer can always be trimmed.
-    if (!flush && bufferSec >= 20) committedEnd = Math.max(committedEnd, hyp.length - 2);
+    // Hard cap: at the hard cap keep only the last two words tentative so the buffer can always be trimmed.
+    if (!flush && bufferSec >= this.options.hardCapSec) committedEnd = Math.max(committedEnd, hyp.length - 2);
     this.commitWords(hyp.slice(p, committedEnd), nowMs, events);
     this.tentative = hyp.slice(committedEnd);
     this.bufCommitted = hyp.slice(0, committedEnd);
     this.prevHyp = hyp;
     let trimToSec = null;
-    // Trim at the end of the last segment whose words are all committed, once the buffer passes 10 s.
-    if (bufferSec >= 10) {
+    // Trim at the end of the last segment whose words are all committed, once the buffer passes the trim threshold.
+    if (bufferSec >= this.options.trimSec) {
       let cut = -1;
       for (let s = 0; s < chunks.length; s += 1) {
         const lastIndex = hyp.reduce((last, w, i) => (w.segment === s ? i : last), -1);
         if (lastIndex >= 0 && lastIndex < committedEnd && chunks[s].timestamp?.[1] != null) cut = s;
       }
       if (cut >= 0) {
-        trimToSec = chunks[cut].timestamp[1];
+        // Whisper's segment end can overshoot into the next segment; never cut past where the next one starts.
+        trimToSec = Math.min(chunks[cut].timestamp[1], chunks[cut + 1]?.timestamp?.[0] ?? Infinity);
         const dropped = hyp.filter((w) => w.segment <= cut).length;
         this.bufCommitted = this.bufCommitted.slice(dropped);
         this.prevHyp = this.prevHyp.slice(dropped);
-      } else if (bufferSec >= 15 && committedEnd > 0) {
+      } else if (bufferSec >= this.options.forcedTrimSec && committedEnd > 0) {
         trimToSec = hyp[committedEnd - 1].end - bufferStartSec;
         this.overlap = hyp.slice(Math.max(0, committedEnd - 4), committedEnd).map((w) => normWord(w.text));
         this.bufCommitted = [];
