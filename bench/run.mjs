@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -12,18 +13,20 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const resultsDir = path.join(root, 'bench', 'results');
 
 function parseArgs(argv) {
-  const options = { models: 'tiny,base', devices: 'wasm,webgpu', headed: false, channel: 'chromium' };
+  const options = { models: 'tiny,base', devices: 'wasm,webgpu', headed: false, channel: 'chromium', browser: '' };
   for (const arg of argv) {
     if (arg === '--headed') options.headed = true;
     else if (arg.startsWith('--models=')) options.models = arg.slice('--models='.length);
     else if (arg.startsWith('--devices=')) options.devices = arg.slice('--devices='.length);
     else if (arg.startsWith('--channel=')) options.channel = arg.slice('--channel='.length);
+    else if (arg.startsWith('--browser=')) options.browser = arg.slice('--browser='.length);
   }
   return {
     models: options.models.split(',').filter(Boolean),
     devices: options.devices.split(',').filter(Boolean),
     headed: options.headed,
-    channel: options.channel
+    channel: options.channel,
+    browser: options.browser
   };
 }
 
@@ -223,18 +226,26 @@ function summaryMarkdown(summary, skipped, browserName, browserVersion, headed) 
 }
 
 async function main() {
-  const { models, devices, headed, channel } = parseArgs(process.argv.slice(2));
+  const { models, devices, headed, channel, browser: browserPath } = parseArgs(process.argv.slice(2));
+  if (browserPath && !existsSync(browserPath)) throw new Error(`Browser not found: ${browserPath}`);
   const proxyServer = process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '';
   const clips = parseCsv(await readFile(path.join(root, 'bench', 'clips', 'clips.csv'), 'utf8'));
   const server = await startServer();
   let browser;
   try {
-    browser = await chromium.launch({
-      channel,
-      headless: !headed,
-      args: ['--enable-unsafe-webgpu'],
-      ...(proxyServer ? { proxy: { server: proxyServer, bypass: '127.0.0.1,localhost' } } : {})
-    });
+    browser = browserPath
+      ? await chromium.launch({
+          executablePath: browserPath,
+          headless: !headed,
+          args: ['--enable-unsafe-webgpu'],
+          ...(proxyServer ? { proxy: { server: proxyServer, bypass: '127.0.0.1,localhost' } } : {})
+        })
+      : await chromium.launch({
+          channel,
+          headless: !headed,
+          args: ['--enable-unsafe-webgpu'],
+          ...(proxyServer ? { proxy: { server: proxyServer, bypass: '127.0.0.1,localhost' } } : {})
+        });
     const page = await browser.newPage();
     page.on('console', (message) => {
       if (message.type() === 'error') console.error(`[page] ${message.text()}`);
@@ -252,7 +263,7 @@ async function main() {
     const chunks = chunkRows(results);
     const summary = summaryRows(results, clips);
     const transcripts = transcriptRows(results, clips);
-    const browserName = channel;
+    const browserName = browserPath ? path.basename(browserPath) : channel;
     const browserVersion = browser.version();
 
     await mkdir(resultsDir, { recursive: true });

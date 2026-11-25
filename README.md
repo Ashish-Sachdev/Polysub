@@ -132,7 +132,9 @@ How to read it:
 - **WebGPU** numbers need a real GPU, so the WebGPU path is implemented and tested for fallback but not yet benchmarked. To fill in that row on your laptop:
 
   ```bash
-  npm run bench -- --channel=chrome --headed
+  npm run bench -- --headed --browser="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"   # macOS, Brave
+  npm run bench -- --headed --browser="C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"   # Windows, Brave
+  npm run bench -- --headed --channel=chrome   # Google Chrome
   ```
 
 ## Tests
