@@ -7,3 +7,4 @@
   Reference: "il se trouva que sur tous essayée a pas un d'eux elle ne convenait plusieurs avaient la tête trop menue aucuns trop grosse aucuns même cornue"
 
 Both speech clips are resampled to 16 kHz mono.
+- `speech-en-long.wav`: `en-01` followed by `en-02` from the bench clips (LibriSpeech, CC BY 4.0), 22.4 s of continuous speech for the streaming test.
