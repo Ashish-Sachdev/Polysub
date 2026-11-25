@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTranscript, collapseRepeats } from '../extension/text.js';
+import { cleanTranscript, collapseRepeats, looksLikeHallucination } from '../extension/text.js';
 
 test('drops non-speech labels and empty text', () => {
   assert.equal(cleanTranscript('[Music]'), '');
@@ -31,4 +31,13 @@ test('collapseRepeats leaves short and non-adjacent repeats alone', () => {
 
 test('cleanTranscript collapses repetition loops', () => {
   assert.equal(cleanTranscript('oui oui oui oui'), 'oui');
+});
+
+test('looksLikeHallucination rejects empty, known boilerplate, loops and too-fast text', () => {
+  assert.equal(looksLikeHallucination('', 5), true);
+  assert.equal(looksLikeHallucination('Merci d’avoir regardé !', 5), true);
+  assert.equal(looksLikeHallucination('Thanks for watching.', 5), true);
+  assert.equal(looksLikeHallucination('pour le dire, pour le dire, pour le dire', 5), true);
+  assert.equal(looksLikeHallucination('un deux trois quatre cinq six sept huit neuf dix onze douze treize', 2), true);
+  assert.equal(looksLikeHallucination('Bonjour à tous, bienvenue dans le podcast.', 5), false);
 });

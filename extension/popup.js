@@ -77,13 +77,13 @@ function renderStats(s) {
   }
   const device = s.device === 'webgpu' ? `WebGPU${s.adapter ? ` (${s.adapter})` : ''}` : s.device === 'wasm' ? 'WASM (CPU)' : 'loading';
   const parts = [device, s.model];
-  if (s.chunkSec != null) parts.push(`chunk ${s.chunkSec} s`);
-  if (s.whisperMs != null) parts.push(`whisper ${s.whisperMs} ms`);
-  if (s.translateMs != null) parts.push(`translate ${s.translateMs} ms`);
-  parts.push(`drops ${s.dropped}`);
+  if (s.lagSec != null) parts.push(`~${s.lagSec} s behind`);
+  if (s.gapSec > 0) parts.push(`lost ${s.gapSec} s audio`);
+  if (s.passMs != null) parts.push(`pass ${s.passMs} ms`);
+  if (s.translateMs != null) parts.push(`translate ${s.translateMs} ms${s.translateWaitMs ? ` (+${s.translateWaitMs} ms wait)` : ''}`);
   statsEl.textContent = parts.join(' · ');
   statsEl.hidden = false;
-  cpuHint.hidden = !(s.device === 'wasm' && s.model !== 'tiny');
+  cpuHint.hidden = s.device !== 'wasm';
 }
 
 function render(state) {

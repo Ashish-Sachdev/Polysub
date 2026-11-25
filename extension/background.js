@@ -156,7 +156,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === 'levels' || message.type === 'status' || message.type === 'caption' || message.type === 'caption-translation' || message.type === 'stats') {
+  if (message.type === 'levels' || message.type === 'live' || message.type === 'status' || message.type === 'caption' || message.type === 'caption-translation' || message.type === 'stats') {
     relayFromOffscreen(message);
     return false;
   }

@@ -10,7 +10,7 @@ export const TRANSLATION_MODELS = {
 
 export const DEFAULT_SETTINGS = {
   audioLanguage: 'fr',
-  modelSize: 'base',
+  modelSize: 'auto',
   showTranslation: true,
   fontSize: 28
 };

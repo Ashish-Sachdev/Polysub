@@ -27,6 +27,36 @@ export function collapseRepeats(text) {
   return out.join(' ');
 }
 
+export function looksLikeHallucination(text, speechSec) {
+  const value = String(text ?? '').trim();
+  if (!value) return true;
+  const norm = value
+    .toLowerCase()
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{N}'\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const KNOWN = [
+    'merci d avoir regardé',
+    "merci d'avoir regardé",
+    'sous titres réalisés par la communauté d amara org',
+    'thanks for watching',
+    'thank you for watching',
+    'sous titrage st 501'
+  ];
+  if (KNOWN.includes(norm)) return true;
+  const words = norm.split(' ').filter(Boolean);
+  // Whisper loops on music; a 3-word phrase seen three times, or more than 6 words per second of speech, is not real speech.
+  const counts = new Map();
+  for (let i = 0; i + 3 <= words.length; i += 1) {
+    const key = words.slice(i, i + 3).join(' ');
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    if (counts.get(key) >= 3) return true;
+  }
+  if (speechSec > 0 && words.length / speechSec > 6) return true;
+  return false;
+}
+
 export function cleanTranscript(text) {
   const value = collapseRepeats(String(text ?? '').replace(/\s+/g, ' ').trim());
   if (/^[[(♪*].*[\])♪*]$/u.test(value)) return '';

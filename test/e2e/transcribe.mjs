@@ -155,8 +155,8 @@ async function main() {
       const last = stats[stats.length - 1];
       console.log(`[${testCase.language}] stats: ${JSON.stringify(last)}`);
       check(
-        Boolean(last) && last.device === 'wasm' && last.chunkSec > 0 && last.chunkSec <= 6 && last.whisperMs > 0,
-        `[${testCase.language}] stats report device, chunk length <= 6 s and latency`
+        Boolean(last) && last.device === 'wasm' && last.passMs > 0 && last.bufferSec > 0,
+        `[${testCase.language}] stats report device and pass latency`
       );
 
       await worker.evaluate(() => self.lingualens.stopCapture());

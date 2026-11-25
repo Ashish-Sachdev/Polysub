@@ -10,6 +10,11 @@ export function whisperModelId(size) {
   return model;
 }
 
+// On CPU only tiny keeps up with live speech; on a GPU base is fast enough and more accurate.
+export function resolveModelSize(size, device) {
+  return size === 'auto' ? (device === 'webgpu' ? 'base' : 'tiny') : size;
+}
+
 export function backendConfig(hasWebGPU) {
   return hasWebGPU
     ? { device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' } }

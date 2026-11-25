@@ -10,7 +10,8 @@
     "test:e2e": "node test/e2e/smoke.mjs",
     "copy-lib": "node scripts/copy-lib.mjs",
     "postinstall": "node scripts/copy-lib.mjs",
-    "test:e2e:transcribe": "node test/e2e/transcribe.mjs"
+    "test:e2e:transcribe": "node test/e2e/transcribe.mjs",
+    "test:e2e:stream": "node test/e2e/stream.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2"

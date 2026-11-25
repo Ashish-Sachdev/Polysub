@@ -16,3 +16,4 @@
 .ll-tooltip-translation { color: #374151; }
 .ll-save { border: 0; border-radius: 6px; padding: 4px 10px; background: #2563eb; color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
 .ll-save:disabled { background: #9ca3af; cursor: default; }
+.ll-tentative { opacity: 0.55; font-style: italic; font-weight: 500; }

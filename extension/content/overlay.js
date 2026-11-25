@@ -12,6 +12,9 @@ export function createOverlay() {
   let levelEl = null;
   let tooltipEl = null;
   let pausedQueue = null;
+  let liveEl = null;
+  let liveLineId = null;
+  let pausedLive = null;
   let settings = { showTranslation: true, fontSize: 28, debug: false };
   let repositionTimer = null;
   let statusTimer = null;
@@ -111,6 +114,9 @@ export function createOverlay() {
     window.removeEventListener('scroll', reposition, true);
     document.removeEventListener('fullscreenchange', reposition);
     pausedQueue = null;
+    liveEl = null;
+    liveLineId = null;
+    pausedLive = null;
     closeTooltip();
     document.removeEventListener('keydown', onKeydown);
     document.removeEventListener('click', closeTooltip);
@@ -137,12 +143,63 @@ export function createOverlay() {
     }
   }
 
+  function renderLive(message) {
+    if (pausedQueue) {
+      pausedLive = message;
+      return;
+    }
+    ensureOverlay();
+    statusEl.hidden = true;
+    const hasText = Boolean(message.committedText || message.tentative);
+    if (!liveEl || liveLineId !== message.lineId) {
+      if (!hasText) return;
+      liveEl = document.createElement('div');
+      liveEl.className = 'll-caption ll-live';
+      liveEl.dataset.id = String(message.lineId);
+      captionsEl.append(liveEl);
+      liveLineId = message.lineId;
+    }
+    liveEl.replaceChildren();
+    const original = document.createElement('div');
+    original.className = 'll-original';
+    for (const token of tokenize(message.committedText)) {
+      if (token.word === null) {
+        original.append(document.createTextNode(token.text));
+        continue;
+      }
+      const span = document.createElement('span');
+      span.className = 'll-word';
+      span.dataset.word = token.word;
+      span.textContent = token.text;
+      original.append(span);
+    }
+    if (message.tentative) {
+      if (message.committedText) original.append(document.createTextNode(' '));
+      const t = document.createElement('span');
+      t.className = 'll-tentative';
+      t.textContent = message.tentative;
+      original.append(t);
+    }
+    liveEl.append(original);
+    while (captionsEl.children.length > MAX_CAPTIONS + 1) captionsEl.firstElementChild.remove();
+    [...captionsEl.children].forEach((el) => el.classList.toggle('ll-old', el !== liveEl));
+  }
+
   function addCaption(message) {
     ensureOverlay();
     statusEl.hidden = true;
-    const caption = document.createElement('div');
-    caption.className = 'll-caption';
-    caption.dataset.id = String(message.id);
+    let caption;
+    if (liveEl && String(message.id) === liveEl.dataset.id) {
+      caption = liveEl;
+      caption.classList.remove('ll-live');
+      caption.replaceChildren();
+      liveEl = null;
+      liveLineId = null;
+    } else {
+      caption = document.createElement('div');
+      caption.className = 'll-caption';
+      caption.dataset.id = String(message.id);
+    }
     const original = document.createElement('div');
     original.className = 'll-original';
     for (const token of tokenize(message.text)) {
@@ -163,8 +220,9 @@ export function createOverlay() {
     captionsEl.append(caption);
     while (captionsEl.children.length > MAX_CAPTIONS) captionsEl.firstElementChild.remove();
     [...captionsEl.children].forEach((el, index, all) => el.classList.toggle('ll-old', index < all.length - 1));
+    // Keep the last line up until new words arrive, so text never blinks out between passes.
     const expire = () => {
-      if (pausedQueue) {
+      if (pausedQueue || (caption === captionsEl?.lastElementChild && !liveEl)) {
         setTimeout(expire, 1000);
         return;
       }
@@ -190,6 +248,11 @@ export function createOverlay() {
       const queued = pausedQueue;
       pausedQueue = null;
       queued.slice(-MAX_CAPTIONS).forEach((message) => addCaption(message));
+    }
+    if (pausedLive) {
+      const m = pausedLive;
+      pausedLive = null;
+      renderLive(m);
     }
   }
 
@@ -286,6 +349,10 @@ export function createOverlay() {
     if (message.type === 'caption') {
       if (pausedQueue) pausedQueue.push({ ...message });
       else addCaption(message);
+      return;
+    }
+    if (message.type === 'live') {
+      renderLive(message);
       return;
     }
     if (message.type === 'caption-translation') {

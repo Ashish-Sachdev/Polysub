@@ -1,5 +1,5 @@
 import { pipeline } from './ml-env.js';
-import { whisperModelId, backendConfig, maxNewTokens } from './models.js';
+import { whisperModelId, backendConfig, maxNewTokens, resolveModelSize } from './models.js';
 
 async function getGpuAdapter() {
   if (!navigator.gpu) return null;
@@ -19,13 +19,14 @@ async function warmUp(asr) {
 }
 
 export async function createTranscriber({ modelSize, onProgress }) {
-  const modelId = whisperModelId(modelSize);
   const progress_callback = (info) => {
     if (info.status === 'progress_total') onProgress(info.progress);
   };
 
   const adapter = await getGpuAdapter();
   let config = backendConfig(Boolean(adapter));
+  let size = resolveModelSize(modelSize, config.device);
+  let modelId = whisperModelId(size);
   let asr;
   try {
     asr = await pipeline('automatic-speech-recognition', modelId, { ...config, progress_callback });
@@ -34,17 +35,23 @@ export async function createTranscriber({ modelSize, onProgress }) {
     if (config.device !== 'webgpu') throw error;
     console.warn('[LinguaLens] WebGPU failed, falling back to wasm', error);
     config = backendConfig(false);
+    size = resolveModelSize(modelSize, 'wasm');
+    modelId = whisperModelId(size);
     asr = await pipeline('automatic-speech-recognition', modelId, { ...config, progress_callback });
     await warmUp(asr);
   }
 
   return {
     modelId,
+    modelSize: size,
     device: config.device,
     adapterLabel: config.device === 'webgpu' && adapter ? [adapter.info?.vendor, adapter.info?.architecture].filter(Boolean).join(' ') : '',
-    async transcribe(samples, whisperLanguage) {
-      const output = await asr(samples, { language: whisperLanguage, task: 'transcribe', max_new_tokens: maxNewTokens(samples.length) });
-      return output.text;
+    async transcribeTimestamped(samples, whisperLanguage) {
+      const output = await asr(samples, { language: whisperLanguage, task: 'transcribe', return_timestamps: true, max_new_tokens: maxNewTokens(samples.length) + 8 });
+      return {
+        text: output.text ?? '',
+        chunks: Array.isArray(output.chunks) && output.chunks.length > 0 ? output.chunks : [{ text: output.text ?? '', timestamp: [0, null] }]
+      };
     }
   };
 }

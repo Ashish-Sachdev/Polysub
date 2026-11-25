@@ -1,10 +1,9 @@
-import { computeRms } from './audio/levels.js';
-import { SpeechChunker } from './audio/chunker.js';
-import { DropOldestQueue } from './audio/queue.js';
-import { cleanTranscript } from './text.js';
+import { FrameClassifier } from './audio/classifier.js';
+import { Streamer, normWord } from './audio/streamer.js';
+import { nextJob } from './audio/scheduler.js';
+import { looksLikeHallucination } from './text.js';
 import { DEFAULT_SETTINGS, getLanguage } from './languages.js';
-import { createTranscriber } from './transcriber.js';
-import { createTranslator } from './translator.js';
+import { createTranscriber, createTranslator } from './inference-client.js';
 
 const SAMPLE_RATE = 16000;
 
@@ -12,18 +11,12 @@ let stream = null;
 let playbackContext = null;
 let processingContext = null;
 let captureNode = null;
-let chunker = null;
-let queue = null;
-let segments = [];
 let session = 0;
 let transcriberPromise = null;
 let transcriberSize = null;
 let translatorPromise = null;
 let translatorKey = null;
-let translationBacklog = [];
-let translating = false;
 let stats = null;
-const TRANSLATION_MAX_AGE_MS = 7000;
 let activeSettings = null;
 let activeLanguage = null;
 let lastAudioAt = 0;
@@ -31,12 +24,82 @@ let noAudioWarned = false;
 const NO_AUDIO_MS = 10000;
 const AUDIBLE_RMS = 0.003;
 
+let classifier = null;
+let streamer = null;
+let buffer = [];
+let totalSamples = 0;
+let lastFrameEnd = null;
+let gapSamples = 0;
+let samplesSincePass = 0;
+let trailingSilenceMs = 0;
+let wordJobs = [];
+const wordCache = new Map();
+const wordPending = new Map();
+let captionJobs = [];
+let lastJob = null;
+let passLatencyMs = 0;
+let loopRunning = false;
+let wake = null;
+let transcriber = null;
+let captureStartEpochMs = 0;
+
 function send(message) {
   chrome.runtime.sendMessage({ ...message, target: 'background' }).catch(() => {});
 }
 
 function sendStats() {
-  if (stats) send({ type: 'stats', ...stats, queued: queue ? queue.pending.length : 0 });
+  if (stats) send({ type: 'stats', ...stats });
+}
+
+function notify() {
+  if (wake) {
+    const w = wake;
+    wake = null;
+    w();
+  }
+}
+
+function speechMsInBuffer() {
+  return buffer.filter((e) => e.speech).length * 100;
+}
+
+function minStepSamples() {
+  return transcriber?.device === 'webgpu' ? 8000 : 16000;
+}
+
+function flushDue() {
+  return trailingSilenceMs >= 800 && streamer && (streamer.line.words.length > 0 || streamer.tentative.length > 0);
+}
+
+function passDue() {
+  if (!transcriber || buffer.length === 0) return false;
+  return flushDue() || (samplesSincePass >= minStepSamples() && speechMsInBuffer() >= 300);
+}
+
+function handleEvents(events) {
+  for (const e of events) {
+    if (e.type === 'live') {
+      send({ type: 'live', lineId: e.lineId, committedText: e.committedText, tentative: e.tentative });
+    } else if (e.type === 'caption') {
+      send({
+        type: 'caption',
+        id: e.id,
+        text: e.text,
+        start: e.start,
+        end: e.end,
+        translation: null,
+        wallStartMs: captureStartEpochMs + e.start * 1000,
+        wallEndMs: captureStartEpochMs + e.end * 1000
+      });
+      if (activeSettings?.showTranslation) captionJobs.push({ id: e.id, text: e.text, queuedAt: performance.now() });
+    }
+  }
+}
+
+function trimBuffer(trimToSec, bufferStartSample) {
+  if (trimToSec == null) return;
+  const cut = bufferStartSample + Math.round(trimToSec * SAMPLE_RATE);
+  buffer = buffer.filter((e) => e.start + e.frame.length > cut);
 }
 
 function getTranscriber(modelSize) {
@@ -65,67 +128,115 @@ function getTranslator(from, to) {
   return translatorPromise;
 }
 
-async function translateSegment(segment, language, chunkSession) {
-  const translator = await getTranslator(language.code, language.translateTo);
-  if (chunkSession !== session) return;
-  const startedAt = performance.now();
-  const translation = await translator.translate(segment.text);
-  if (chunkSession !== session) return;
+async function runPass(mySession) {
+  const snapshot = buffer.slice();
+  if (snapshot.length === 0) return;
+  const bufferStartSample = snapshot[0].start;
+  const length = snapshot.reduce((s, e) => s + e.frame.length, 0);
+  const samples = new Float32Array(length);
+  let o = 0;
+  for (const e of snapshot) {
+    samples.set(e.frame, o);
+    o += e.frame.length;
+  }
+  const flush = flushDue();
+  const speechSec = speechMsInBuffer() / 1000;
+  samplesSincePass = 0;
+  const t0 = performance.now();
+  const output = await transcriber.transcribeTimestamped(samples, activeLanguage.whisperLanguage);
+  const latency = performance.now() - t0;
+  if (mySession !== session) return;
+  passLatencyMs = passLatencyMs === 0 ? latency : 0.7 * passLatencyMs + 0.3 * latency;
+  if (!looksLikeHallucination(output.text, speechSec)) {
+    const { events, trimToSec } = streamer.update({
+      chunks: output.chunks,
+      bufferStartSec: bufferStartSample / SAMPLE_RATE,
+      bufferSec: length / SAMPLE_RATE,
+      nowMs: performance.now(),
+      flush
+    });
+    handleEvents(events);
+    trimBuffer(trimToSec, bufferStartSample);
+  } else if (flush) {
+    handleEvents(streamer.reset());
+  }
+  if (flush) buffer = buffer.slice(-2);
   if (stats) {
-    stats.translateMs = Math.round(performance.now() - startedAt);
+    stats.passMs = Math.round(latency);
+    stats.bufferSec = Number((length / SAMPLE_RATE).toFixed(1));
+    stats.lagSec = Number(((totalSamples - (bufferStartSample + length)) / SAMPLE_RATE + latency / 1000).toFixed(1));
+    stats.gapSec = Number((gapSamples / SAMPLE_RATE).toFixed(1));
     sendStats();
   }
-  segment.translation = translation;
-  send({ type: 'caption-translation', id: segment.id, translation });
 }
 
-// Whisper and translation share one inference lock; translate only while Whisper is idle, and skip lines already off screen.
-async function pumpTranslations() {
-  if (translating) return;
-  translating = true;
+async function runCaptionJob(mySession) {
+  // Newest first: that is the line on screen; older ones drain when no pass is due.
+  const job = captionJobs.pop();
+  const translator = await getTranslator(activeLanguage.code, activeLanguage.translateTo);
+  const t0 = performance.now();
+  const translation = await translator.translate(job.text);
+  if (mySession !== session) return;
+  if (stats) {
+    stats.translateMs = Math.round(performance.now() - t0);
+    stats.translateWaitMs = Math.round(t0 - job.queuedAt);
+    sendStats();
+  }
+  send({ type: 'caption-translation', id: job.id, translation });
+}
+
+async function runWordJob() {
+  const job = wordJobs.shift();
   try {
-    while (translationBacklog.length > 0) {
-      if (queue && (queue.running || queue.pending.length > 0)) {
-        await queue.onIdle();
+    const translator = await getTranslator(activeLanguage.code, activeLanguage.translateTo);
+    const translation = await translator.translate(job.word);
+    wordCache.set(job.key, translation);
+    job.resolve({ ok: true, translation });
+  } catch (error) {
+    job.resolve({ ok: false, error: String(error?.message || error) });
+  } finally {
+    wordPending.delete(job.key);
+  }
+}
+
+async function loop(mySession) {
+  loopRunning = true;
+  try {
+    while (mySession === session) {
+      if (streamer) handleEvents(streamer.tick(performance.now(), passLatencyMs));
+      if (trailingSilenceMs >= 2000 && buffer.length > 0 && streamer && streamer.line.words.length === 0 && streamer.tentative.length === 0) buffer = [];
+      const job = nextJob({ words: wordJobs.length, passDue: passDue(), captions: captionJobs.length, lastJob });
+      if (!job) {
+        await new Promise((resolve) => {
+          wake = resolve;
+          setTimeout(resolve, 250);
+        });
         continue;
       }
-      const job = translationBacklog.shift();
-      if (job.chunkSession !== session || performance.now() - job.queuedAt > TRANSLATION_MAX_AGE_MS) continue;
+      lastJob = job;
       try {
-        await translateSegment(job.segment, job.language, job.chunkSession);
+        if (job === 'word') await runWordJob();
+        else if (job === 'pass') await runPass(mySession);
+        else await runCaptionJob(mySession);
       } catch (error) {
-        send({ type: 'status', state: 'translation-error', message: String(error?.message || error) });
+        console.error('[LinguaLens] job failed', job, error);
+        send({ type: 'status', state: job === 'pass' ? 'chunk-error' : 'translation-error', message: String(error?.message || error) });
       }
     }
   } finally {
-    translating = false;
+    loopRunning = false;
   }
 }
 
-async function transcribeChunk(chunk, language, settings, chunkSession) {
-  const transcriber = await getTranscriber(settings.modelSize);
-  const startedAt = performance.now();
-  const raw = await transcriber.transcribe(chunk.samples, language.whisperLanguage);
-  if (chunkSession !== session) return;
-  const latencyMs = Math.round(performance.now() - startedAt);
-  if (stats) {
-    stats.chunkSec = Number((chunk.samples.length / SAMPLE_RATE).toFixed(1));
-    stats.whisperMs = latencyMs;
-    sendStats();
-  }
-  const text = cleanTranscript(raw);
-  if (!text) {
-    console.log(`[LinguaLens] empty transcript (${latencyMs} ms)`);
-    return;
-  }
-  const segment = { id: segments.length, text, start: chunk.startSample / SAMPLE_RATE, end: chunk.endSample / SAMPLE_RATE, translation: null };
-  segments.push(segment);
-  console.log(`[LinguaLens] ${segment.start.toFixed(1)}-${segment.end.toFixed(1)} s (${latencyMs} ms): ${text}`);
-  send({ type: 'caption', ...segment, latencyMs });
-  if (activeSettings?.showTranslation) {
-    translationBacklog.push({ segment, language, chunkSession, queuedAt: performance.now() });
-    pumpTranslations();
-  }
+function translateWord(word) {
+  if (!activeLanguage) return Promise.resolve({ ok: false, error: 'LinguaLens is not running' });
+  const key = `${activeLanguage.code}|${activeLanguage.translateTo}|${normWord(word)}`;
+  if (wordCache.has(key)) return Promise.resolve({ ok: true, translation: wordCache.get(key), cached: true });
+  if (wordPending.has(key)) return wordPending.get(key);
+  const promise = new Promise((resolve) => wordJobs.push({ word, resolve, key }));
+  wordPending.set(key, promise);
+  notify();
+  return promise;
 }
 
 async function start(streamId, rawSettings) {
@@ -139,25 +250,24 @@ async function start(streamId, rawSettings) {
   noAudioWarned = false;
   session += 1;
   const chunkSession = session;
-  segments = [];
-  translationBacklog = [];
-  stats = { device: null, adapter: '', model: settings.modelSize, chunkSec: null, whisperMs: null, translateMs: null, dropped: 0 };
-  chunker = new SpeechChunker();
-  queue = new DropOldestQueue((chunk) => transcribeChunk(chunk, language, settings, chunkSession), {
-    maxPending: 1,
-    onDrop: (chunk) => {
-      console.warn(`[LinguaLens] dropped chunk at ${(chunk.startSample / SAMPLE_RATE).toFixed(1)} s to stay real time`);
-      if (stats) {
-        stats.dropped += 1;
-        sendStats();
-      }
-    },
-    onError: (error) => {
-      console.error('[LinguaLens] chunk failed', error);
-      send({ type: 'status', state: 'chunk-error', message: String(error?.message || error) });
-    }
-  });
-  getTranscriber(settings.modelSize).then(async (transcriber) => {
+  classifier = new FrameClassifier();
+  streamer = new Streamer();
+  buffer = [];
+  totalSamples = 0;
+  lastFrameEnd = null;
+  gapSamples = 0;
+  samplesSincePass = 0;
+  trailingSilenceMs = 0;
+  wordJobs = [];
+  captionJobs = [];
+  lastJob = null;
+  passLatencyMs = 0;
+  transcriber = null;
+  captureStartEpochMs = Date.now();
+  stats = { device: null, adapter: '', model: settings.modelSize, passMs: null, bufferSec: null, lagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null };
+  getTranscriber(settings.modelSize).then(async (loaded) => {
+    transcriber = loaded;
+    stats.model = loaded.modelSize;
     if (settings.showTranslation) {
       try {
         await getTranslator(language.code, language.translateTo);
@@ -166,10 +276,11 @@ async function start(streamId, rawSettings) {
       }
     }
     if (chunkSession !== session) return;
-    stats.device = transcriber.device;
-    stats.adapter = transcriber.adapterLabel;
-    send({ type: 'status', state: 'model-ready', device: transcriber.device, adapter: transcriber.adapterLabel, modelId: transcriber.modelId });
+    stats.device = loaded.device;
+    stats.adapter = loaded.adapterLabel;
+    send({ type: 'status', state: 'model-ready', device: loaded.device, adapter: loaded.adapterLabel, modelId: loaded.modelId, modelSize: loaded.modelSize });
     sendStats();
+    loop(chunkSession);
   }, (error) => send({ type: 'status', state: 'error', message: `Model load failed: ${String(error?.message || error)}` }));
 
   stream = await navigator.mediaDevices.getUserMedia({
@@ -192,9 +303,12 @@ async function start(streamId, rawSettings) {
   silent.connect(processingContext.destination);
 
   captureNode.port.onmessage = (event) => {
-    const frame = event.data;
-    const rms = computeRms(frame);
-    if (activeSettings?.debug) send({ type: 'levels', rms });
+    const { frame, start } = event.data;
+    if (lastFrameEnd !== null && start > lastFrameEnd) gapSamples += start - lastFrameEnd;
+    lastFrameEnd = start + frame.length;
+    const { rms, speech, trailingSilenceMs: silence } = classifier.push(frame);
+    trailingSilenceMs = silence;
+    if (activeSettings?.debug) send({ type: 'levels', rms, start });
     const now = performance.now();
     if (rms >= AUDIBLE_RMS) {
       lastAudioAt = now;
@@ -206,8 +320,12 @@ async function start(streamId, rawSettings) {
       noAudioWarned = true;
       send({ type: 'status', state: 'no-audio' });
     }
-    const chunk = chunker?.push(frame);
-    if (chunk) queue.push(chunk);
+    buffer.push({ frame, speech, start });
+    totalSamples = lastFrameEnd;
+    samplesSincePass += frame.length;
+    // Never let the buffer grow past 30 s (Whisper's window), even if trimming falls behind.
+    while (buffer.length > 300) buffer.shift();
+    notify();
   };
   stream.getAudioTracks()[0].addEventListener('ended', () => {
     send({ type: 'status', state: 'ended' });
@@ -218,15 +336,18 @@ async function start(streamId, rawSettings) {
 
 async function stop() {
   session += 1;
-  translationBacklog = [];
+  classifier = null;
+  streamer = null;
+  buffer = [];
+  wordJobs.forEach((j) => j.resolve({ ok: false, error: 'LinguaLens stopped' }));
+  wordJobs = [];
+  wordPending.clear();
+  captionJobs = [];
+  transcriber = null;
+  notify();
   stats = null;
   activeSettings = null;
   activeLanguage = null;
-  if (queue) {
-    queue.clear();
-    queue = null;
-  }
-  chunker = null;
   if (captureNode) {
     captureNode.port.onmessage = null;
     captureNode.disconnect();
@@ -273,17 +394,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message.type === 'translate-word') {
-    if (!activeLanguage) {
-      sendResponse({ ok: false, error: 'LinguaLens is not running' });
-      return false;
-    }
-    getTranslator(activeLanguage.code, activeLanguage.translateTo)
-      .then((translator) => translator.translate(message.word))
-      .then(
-        (translation) => sendResponse({ ok: true, translation }),
-        (error) => sendResponse({ ok: false, error: String(error?.message || error) })
-      );
+    translateWord(message.word).then(sendResponse);
     return true;
+  }
+
+  if (message.type === 'reset-stream') {
+    if (streamer) {
+      handleEvents(streamer.reset());
+      buffer = [];
+    }
+    sendResponse({ ok: true });
+    return false;
   }
 
   return false;
