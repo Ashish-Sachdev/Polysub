@@ -36,7 +36,22 @@ test('every referenced file exists', () => {
     'popup.js',
     'popup.css',
     'languages.js',
-    'audio/levels.js'
+    'audio/levels.js',
+    'models.js',
+    'text.js',
+    'transcriber.js',
+    'audio/chunker.js',
+    'audio/queue.js'
   );
   for (const file of files) assert.ok(existsSync(extensionDir + file), file);
+});
+
+test('runtime libraries are copied into lib/', () => {
+  for (const file of [
+    'lib/transformers.min.js',
+    'lib/ort-wasm-simd-threaded.asyncify.mjs',
+    'lib/ort-wasm-simd-threaded.asyncify.wasm'
+  ]) {
+    assert.ok(existsSync(extensionDir + file), 'run npm run copy-lib');
+  }
 });

@@ -6,6 +6,7 @@
   let statusEl = null;
   let levelEl = null;
   let fillEl = null;
+  let captionEl = null;
 
   function ensureOverlay() {
     if (host) return;
@@ -30,7 +31,9 @@
     fillEl = document.createElement('div');
     fillEl.className = 'bar-fill';
     bar.append(fillEl);
-    panel.append(statusEl, levelEl, bar);
+    captionEl = document.createElement('span');
+    captionEl.className = 'caption';
+    panel.append(statusEl, levelEl, bar, captionEl);
     shadow.append(panel);
     document.documentElement.append(host);
   }
@@ -41,6 +44,7 @@
     statusEl = null;
     levelEl = null;
     fillEl = null;
+    captionEl = null;
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -59,11 +63,21 @@
     }
 
     if (message.type === 'status') {
-      if (message.state === 'stopped' || message.state === 'ended') removeOverlay();
-      else {
-        ensureOverlay();
-        statusEl.textContent = message.state === 'error' ? `Error: ${message.message}` : 'LinguaLens · listening';
+      if (message.state === 'stopped' || message.state === 'ended') {
+        removeOverlay();
+        return false;
       }
+      ensureOverlay();
+      if (message.state === 'error') statusEl.textContent = `Error: ${message.message}`;
+      else if (message.state === 'loading-model') statusEl.textContent = `Downloading model… ${message.progress}%`;
+      else if (message.state === 'model-ready') statusEl.textContent = `LinguaLens · listening (${message.device})`;
+      else statusEl.textContent = 'LinguaLens · listening';
+      return false;
+    }
+
+    if (message.type === 'caption') {
+      ensureOverlay();
+      captionEl.textContent = message.text;
       return false;
     }
 

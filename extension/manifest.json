@@ -8,7 +8,8 @@
     "https://huggingface.co/*",
     "https://cas-bridge.xethub.hf.co/*",
     "https://cdn-lfs.hf.co/*",
-    "https://cdn-lfs-us-1.hf.co/*"
+    "https://cdn-lfs-us-1.hf.co/*",
+    "https://us.aws.cdn.hf.co/*"
   ],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_popup": "popup.html", "default_title": "LinguaLens" },

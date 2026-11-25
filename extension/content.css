@@ -2,3 +2,4 @@
 .status, .level { display: block; }
 .bar { height: 6px; margin-top: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.2); overflow: hidden; }
 .bar-fill { height: 100%; width: 0; background: #4ade80; transition: width 80ms linear; }
+.caption { display: block; max-width: 360px; margin-top: 6px; font-size: 13px; white-space: normal; }

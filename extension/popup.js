@@ -80,6 +80,8 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message?.target !== 'popup') return false;
   if (message.type === 'status' && message.state === 'stopped') render({ capturing: false, tabId: null });
   if (message.type === 'status' && message.state === 'error') setStatus(`Error: ${message.message}`, true);
+  if (message.type === 'status' && message.state === 'loading-model') setStatus(`Downloading model… ${message.progress}%`);
+  if (message.type === 'status' && message.state === 'model-ready') setStatus(`Listening · ${message.device}`);
   return false;
 });
 

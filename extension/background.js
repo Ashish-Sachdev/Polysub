@@ -93,7 +93,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === 'levels' || message.type === 'status') {
+  if (message.type === 'levels' || message.type === 'status' || message.type === 'caption') {
     relayFromOffscreen(message);
     return false;
   }
@@ -107,7 +107,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
-  if (!changeInfo.url) return;
+  if (changeInfo.status !== 'loading') return;
   const current = await getState();
   if (current?.tabId === tabId) await stopCapture();
 });

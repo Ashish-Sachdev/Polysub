@@ -1,16 +1,76 @@
 import { computeRms } from './audio/levels.js';
+import { SpeechChunker } from './audio/chunker.js';
+import { DropOldestQueue } from './audio/queue.js';
+import { cleanTranscript } from './text.js';
+import { DEFAULT_SETTINGS, getLanguage } from './languages.js';
+import { createTranscriber } from './transcriber.js';
+
+const SAMPLE_RATE = 16000;
 
 let stream = null;
 let playbackContext = null;
 let processingContext = null;
 let captureNode = null;
+let chunker = null;
+let queue = null;
+let segments = [];
+let session = 0;
+let transcriberPromise = null;
+let transcriberSize = null;
 
 function send(message) {
   chrome.runtime.sendMessage({ ...message, target: 'background' }).catch(() => {});
 }
 
-async function start(streamId) {
+function getTranscriber(modelSize) {
+  if (transcriberSize !== modelSize) {
+    transcriberSize = modelSize;
+    transcriberPromise = createTranscriber({
+      modelSize,
+      onProgress: (progress) => send({ type: 'status', state: 'loading-model', progress: Math.round(progress) })
+    }).then((transcriber) => {
+      send({ type: 'status', state: 'model-ready', device: transcriber.device, modelId: transcriber.modelId });
+      return transcriber;
+    });
+    transcriberPromise.catch(() => {
+      transcriberSize = null;
+    });
+  }
+  return transcriberPromise;
+}
+
+async function transcribeChunk(chunk, language, modelSize, chunkSession) {
+  const transcriber = await getTranscriber(modelSize);
+  const startedAt = performance.now();
+  const raw = await transcriber.transcribe(chunk.samples, language.whisperLanguage);
+  if (chunkSession !== session) return;
+  const latencyMs = Math.round(performance.now() - startedAt);
+  const text = cleanTranscript(raw);
+  if (!text) {
+    console.log(`[LinguaLens] empty transcript (${latencyMs} ms)`);
+    return;
+  }
+  const segment = { text, start: chunk.startSample / SAMPLE_RATE, end: chunk.endSample / SAMPLE_RATE };
+  segments.push(segment);
+  console.log(`[LinguaLens] ${segment.start.toFixed(1)}-${segment.end.toFixed(1)} s (${latencyMs} ms): ${text}`);
+  send({ type: 'caption', ...segment, translation: null, latencyMs });
+}
+
+async function start(streamId, rawSettings) {
   await stop();
+
+  const settings = { ...DEFAULT_SETTINGS, ...(rawSettings ?? {}) };
+  const language = getLanguage(settings.audioLanguage);
+  session += 1;
+  const chunkSession = session;
+  segments = [];
+  chunker = new SpeechChunker();
+  queue = new DropOldestQueue((chunk) => transcribeChunk(chunk, language, settings.modelSize, chunkSession), {
+    maxPending: 2,
+    onDrop: (chunk) => console.warn(`[LinguaLens] dropped chunk at ${(chunk.startSample / SAMPLE_RATE).toFixed(1)} s to stay real time`),
+    onError: (error) => send({ type: 'status', state: 'error', message: String(error?.message || error) })
+  });
+  getTranscriber(settings.modelSize).catch((error) => send({ type: 'status', state: 'error', message: `Model load failed: ${String(error?.message || error)}` }));
 
   stream = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
@@ -31,7 +91,12 @@ async function start(streamId) {
   captureNode.connect(silent);
   silent.connect(processingContext.destination);
 
-  captureNode.port.onmessage = (event) => send({ type: 'levels', rms: computeRms(event.data) });
+  captureNode.port.onmessage = (event) => {
+    const frame = event.data;
+    send({ type: 'levels', rms: computeRms(frame) });
+    const chunk = chunker?.push(frame);
+    if (chunk) queue.push(chunk);
+  };
   stream.getAudioTracks()[0].addEventListener('ended', () => {
     send({ type: 'status', state: 'ended' });
     stop();
@@ -40,6 +105,12 @@ async function start(streamId) {
 }
 
 async function stop() {
+  session += 1;
+  if (queue) {
+    queue.clear();
+    queue = null;
+  }
+  chunker = null;
   if (captureNode) {
     captureNode.port.onmessage = null;
     captureNode.disconnect();
@@ -63,7 +134,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.target !== 'offscreen') return false;
 
   if (message.type === 'start') {
-    start(message.streamId).then(
+    start(message.streamId, message.settings).then(
       () => sendResponse({ ok: true }),
       (error) => {
         const text = String(error?.message || error);
