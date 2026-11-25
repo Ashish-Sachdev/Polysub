@@ -12,6 +12,8 @@ const button = document.getElementById('toggle');
 const progressEl = document.getElementById('progress');
 const progressFill = document.getElementById('progress-fill');
 const statusEl = document.getElementById('status');
+const statsEl = document.getElementById('stats');
+const cpuHint = document.getElementById('cpu-hint');
 const srtButton = document.getElementById('export-srt');
 const vocabButton = document.getElementById('export-vocab');
 
@@ -67,6 +69,23 @@ function showStatusMessage(message) {
   }
 }
 
+function renderStats(s) {
+  if (!s) {
+    statsEl.hidden = true;
+    cpuHint.hidden = true;
+    return;
+  }
+  const device = s.device === 'webgpu' ? `WebGPU${s.adapter ? ` (${s.adapter})` : ''}` : s.device === 'wasm' ? 'WASM (CPU)' : 'loading';
+  const parts = [device, s.model];
+  if (s.chunkSec != null) parts.push(`chunk ${s.chunkSec} s`);
+  if (s.whisperMs != null) parts.push(`whisper ${s.whisperMs} ms`);
+  if (s.translateMs != null) parts.push(`translate ${s.translateMs} ms`);
+  parts.push(`drops ${s.dropped}`);
+  statsEl.textContent = parts.join(' · ');
+  statsEl.hidden = false;
+  cpuHint.hidden = !(s.device === 'wasm' && s.model !== 'tiny');
+}
+
 function render(state) {
   runningHere = state.capturing && state.tabId === tab?.id;
   button.textContent = runningHere ? 'Stop' : 'Start';
@@ -74,6 +93,7 @@ function render(state) {
   if (!runningHere) {
     startedSettings = null;
     restartHint.hidden = true;
+    renderStats(null);
   }
   if (runningHere) setStatus('Capturing this tab');
   else if (state.capturing) setStatus('Capturing another tab. Start moves it here.');
@@ -137,6 +157,7 @@ async function init() {
     const { capture } = await chrome.storage.session.get('capture');
     startedSettings = capture?.settings ?? null;
     if (state.lastStatus) showStatusMessage(state.lastStatus);
+    if (state.lastStats) renderStats(state.lastStats);
   }
   await refreshExports();
 }
@@ -216,6 +237,7 @@ vocabButton.addEventListener('click', async () => {
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.target !== 'popup') return false;
   if (message.type === 'status') showStatusMessage(message);
+  if (message.type === 'stats') renderStats(message);
   return false;
 });
 

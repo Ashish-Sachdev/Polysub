@@ -85,7 +85,7 @@ async function startCapture({ tabId, streamId, settings }) {
   const documentId = await ensureContentScript(tabId);
   await sendToTab(tabId, { target: 'content', type: 'config', settings });
   await updateTranscript(() => []);
-  await chrome.storage.session.remove('lastStatus');
+  await chrome.storage.session.remove(['lastStatus', 'lastStats']);
   await chrome.storage.session.set({ capture: { tabId, settings, documentId } });
 
   const response = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', streamId, settings });
@@ -110,6 +110,11 @@ async function stopCapture() {
 }
 
 async function relayFromOffscreen(message) {
+  if (message.type === 'stats') {
+    chrome.storage.session.set({ lastStats: message });
+    notifyPopup(message);
+    return;
+  }
   if (message.type === 'caption') updateTranscript((list) => [...list, { id: message.id, text: message.text, start: message.start, end: message.end, translation: message.translation ?? null }]);
   if (message.type === 'caption-translation') updateTranscript((list) => list.map((s) => (s.id === message.id ? { ...s, translation: message.translation } : s)));
   if (message.type === 'status') chrome.storage.session.set({ lastStatus: message });
@@ -135,8 +140,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === 'get-state') {
     getState().then(async (state) => {
-      const { lastStatus = null } = await chrome.storage.session.get('lastStatus');
-      sendResponse({ capturing: Boolean(state), tabId: state?.tabId ?? null, lastStatus });
+      const { lastStatus = null, lastStats = null } = await chrome.storage.session.get(['lastStatus', 'lastStats']);
+      sendResponse({ capturing: Boolean(state), tabId: state?.tabId ?? null, lastStatus, lastStats });
     });
     return true;
   }
@@ -151,7 +156,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === 'levels' || message.type === 'status' || message.type === 'caption' || message.type === 'caption-translation') {
+  if (message.type === 'levels' || message.type === 'status' || message.type === 'caption' || message.type === 'caption-translation' || message.type === 'stats') {
     relayFromOffscreen(message);
     return false;
   }

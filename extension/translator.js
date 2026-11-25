@@ -4,6 +4,7 @@ import { translationModelFor } from './languages.js';
 export async function createTranslator(from, to) {
   const modelId = translationModelFor(from, to);
   const translate = await pipeline('translation', modelId, { device: 'wasm', dtype: 'q8' });
+  await translate('Bonjour.');
   return {
     modelId,
     async translate(text) {

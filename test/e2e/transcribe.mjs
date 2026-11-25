@@ -27,11 +27,13 @@ async function main() {
       self.__captions = [];
       self.__statuses = [];
       self.__translations = [];
+      self.__stats = [];
       chrome.runtime.onMessage.addListener((m) => {
         if (m?.target !== 'background') return false;
         if (m.type === 'caption') self.__captions.push(m);
         if (m.type === 'status') self.__statuses.push(m);
         if (m.type === 'caption-translation') self.__translations.push(m);
+        if (m.type === 'stats') self.__stats.push(m);
         return false;
       });
     });
@@ -46,6 +48,7 @@ async function main() {
         self.__captions = [];
         self.__statuses = [];
         self.__translations = [];
+        self.__stats = [];
       });
 
       const started = await startOnPage(worker, url, { audioLanguage: testCase.language, modelSize: 'base', showTranslation: true });
@@ -147,6 +150,14 @@ async function main() {
         `[${testCase.language}] translation arrived`
       );
       check(translations.every((t) => captions.some((c) => c.id === t.id)), `[${testCase.language}] translations match caption ids`);
+
+      const stats = await worker.evaluate(() => self.__stats);
+      const last = stats[stats.length - 1];
+      console.log(`[${testCase.language}] stats: ${JSON.stringify(last)}`);
+      check(
+        Boolean(last) && last.device === 'wasm' && last.chunkSec > 0 && last.chunkSec <= 6 && last.whisperMs > 0,
+        `[${testCase.language}] stats report device, chunk length <= 6 s and latency`
+      );
 
       await worker.evaluate(() => self.lingualens.stopCapture());
 
