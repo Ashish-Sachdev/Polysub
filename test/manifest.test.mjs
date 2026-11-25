@@ -27,7 +27,10 @@ test('every referenced file exists', () => {
     for (const js of entry.js) files.push(js);
   }
   for (const entry of manifest.web_accessible_resources) {
-    for (const resource of entry.resources) files.push(resource);
+    for (const resource of entry.resources) {
+      if (resource.includes('*')) continue; // glob entries are covered by the explicit list below
+      files.push(resource);
+    }
   }
   files.push(
     'offscreen.html',
@@ -40,10 +43,19 @@ test('every referenced file exists', () => {
     'models.js',
     'text.js',
     'transcriber.js',
+    'ml-env.js',
+    'translator.js',
+    'content/overlay.js',
+    'content/layout.js',
+    'content/tokenize.js',
     'audio/chunker.js',
     'audio/queue.js'
   );
   for (const file of files) assert.ok(existsSync(extensionDir + file), file);
+});
+
+test('content modules are web accessible', () => {
+  assert.ok(manifest.web_accessible_resources[0].resources.includes('content/*.js'));
 });
 
 test('runtime libraries are copied into lib/', () => {

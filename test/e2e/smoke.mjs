@@ -22,14 +22,14 @@ async function main() {
       await page.goto(pageUrl);
       await page.evaluate(() => document.querySelector('audio').play());
 
-      const first = await startOnPage(worker, pageUrl, { audioLanguage: 'fr', modelSize: 'tiny' });
+      const first = await startOnPage(worker, pageUrl, { audioLanguage: 'fr', modelSize: 'tiny', debug: true, showTranslation: false });
       check(first.ok === true, 'start capture');
       check((await offscreenCount(worker)) === 1, 'offscreen document created');
 
       await waitForLevel(page);
       console.log('PASS overlay shows RMS > 0.01 while tone plays');
 
-      const again = await startOnPage(worker, pageUrl, { audioLanguage: 'fr', modelSize: 'tiny' }).catch((error) => ({ ok: false, error: String(error.message) }));
+      const again = await startOnPage(worker, pageUrl, { audioLanguage: 'fr', modelSize: 'tiny', debug: true, showTranslation: false }).catch((error) => ({ ok: false, error: String(error.message) }));
       check(again.ok === false, 'second start on same tab is refused');
 
       await worker.evaluate(() => self.lingualens.stopCapture());
@@ -37,7 +37,7 @@ async function main() {
       console.log('PASS overlay removed on stop');
       check((await offscreenCount(worker)) === 0, 'offscreen document closed on stop');
 
-      const restart = await startOnPage(worker, pageUrl, { audioLanguage: 'fr', modelSize: 'tiny' });
+      const restart = await startOnPage(worker, pageUrl, { audioLanguage: 'fr', modelSize: 'tiny', debug: true, showTranslation: false });
       check(restart.ok === true, 'restart after stop');
       await waitForLevel(page);
       console.log('PASS levels flow after restart');

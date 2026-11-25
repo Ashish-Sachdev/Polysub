@@ -25,10 +25,12 @@ async function main() {
     await worker.evaluate(() => {
       self.__captions = [];
       self.__statuses = [];
+      self.__translations = [];
       chrome.runtime.onMessage.addListener((m) => {
         if (m?.target !== 'background') return false;
         if (m.type === 'caption') self.__captions.push(m);
         if (m.type === 'status') self.__statuses.push(m);
+        if (m.type === 'caption-translation') self.__translations.push(m);
         return false;
       });
     });
@@ -42,9 +44,10 @@ async function main() {
       await worker.evaluate(() => {
         self.__captions = [];
         self.__statuses = [];
+        self.__translations = [];
       });
 
-      const started = await startOnPage(worker, url, { audioLanguage: testCase.language, modelSize: 'base' });
+      const started = await startOnPage(worker, url, { audioLanguage: testCase.language, modelSize: 'base', showTranslation: true });
       check(started.ok === true, `[${testCase.language}] start capture`);
 
       const readyDeadline = Date.now() + 240000;
@@ -69,20 +72,34 @@ async function main() {
           })
       );
 
-      const captionDeadline = Date.now() + 90000;
+      const captionDeadline = Date.now() + 150000;
       let captions = [];
       let lastLength = 0;
       let lastChange = Date.now();
+      let maxWords = 0;
       while (Date.now() < captionDeadline) {
         captions = await worker.evaluate(() => self.__captions);
+        const words = await page.evaluate(
+          () => document.getElementById('lingualens-root')?.shadowRoot?.querySelectorAll('.ll-word').length ?? 0
+        );
+        if (words > maxWords) maxWords = words;
         if (captions.length !== lastLength) {
           lastLength = captions.length;
           lastChange = Date.now();
         }
-        if (captions.length > 0 && Date.now() - lastChange >= 4000) break;
+        if (captions.length > 0 && Date.now() - lastChange >= 15000) break;
         await sleep(500);
       }
       if (captions.length === 0) throw new Error(`[${testCase.language}] no captions`);
+
+      const translationDeadline = Date.now() + 120000;
+      let translations = [];
+      while (Date.now() < translationDeadline) {
+        translations = await worker.evaluate(() => self.__translations);
+        if (translations.length > 0) break;
+        await sleep(500);
+      }
+      console.log(`[${testCase.language}] translation: "${translations[0]?.translation ?? ''}"`);
 
       const text = captions.map((c) => c.text).join(' ');
       const wer = wordErrorRate(testCase.reference, text);
@@ -93,6 +110,12 @@ async function main() {
 
       check(captions.every((c) => c.end > c.start && c.start >= 0), `[${testCase.language}] caption times are ordered`);
       check(wer <= 0.6, `[${testCase.language}] WER ${wer.toFixed(2)} <= 0.60 (whisper-base)`);
+      check(maxWords > 0, `[${testCase.language}] overlay rendered clickable words`);
+      check(
+        translations.length > 0 && translations.every((t) => typeof t.translation === 'string' && t.translation.length > 0),
+        `[${testCase.language}] translation arrived`
+      );
+      check(translations.every((t) => captions.some((c) => c.id === t.id)), `[${testCase.language}] translations match caption ids`);
 
       await worker.evaluate(() => self.lingualens.stopCapture());
     }

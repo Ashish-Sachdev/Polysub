@@ -44,6 +44,7 @@ async function startCapture({ tabId, streamId, settings }) {
 
   await ensureOffscreen();
   await ensureContentScript(tabId);
+  await sendToTab(tabId, { target: 'content', type: 'config', settings });
   await chrome.storage.session.set({ capture: { tabId, settings } });
 
   const response = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', streamId, settings });
@@ -93,7 +94,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === 'levels' || message.type === 'status' || message.type === 'caption') {
+  if (message.type === 'levels' || message.type === 'status' || message.type === 'caption' || message.type === 'caption-translation') {
     relayFromOffscreen(message);
     return false;
   }

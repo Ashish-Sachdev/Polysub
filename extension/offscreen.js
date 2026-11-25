@@ -4,6 +4,7 @@ import { DropOldestQueue } from './audio/queue.js';
 import { cleanTranscript } from './text.js';
 import { DEFAULT_SETTINGS, getLanguage } from './languages.js';
 import { createTranscriber } from './transcriber.js';
+import { createTranslator } from './translator.js';
 
 const SAMPLE_RATE = 16000;
 
@@ -17,6 +18,9 @@ let segments = [];
 let session = 0;
 let transcriberPromise = null;
 let transcriberSize = null;
+let translatorPromise = null;
+let translatorKey = null;
+let translationChain = Promise.resolve();
 
 function send(message) {
   chrome.runtime.sendMessage({ ...message, target: 'background' }).catch(() => {});
@@ -39,8 +43,29 @@ function getTranscriber(modelSize) {
   return transcriberPromise;
 }
 
-async function transcribeChunk(chunk, language, modelSize, chunkSession) {
-  const transcriber = await getTranscriber(modelSize);
+function getTranslator(from, to) {
+  const key = `${from}-${to}`;
+  if (translatorKey !== key) {
+    translatorKey = key;
+    translatorPromise = createTranslator(from, to);
+    translatorPromise.catch(() => {
+      translatorKey = null;
+    });
+  }
+  return translatorPromise;
+}
+
+async function translateSegment(segment, language, chunkSession) {
+  const translator = await getTranslator(language.code, language.translateTo);
+  if (chunkSession !== session) return;
+  const translation = await translator.translate(segment.text);
+  if (chunkSession !== session) return;
+  segment.translation = translation;
+  send({ type: 'caption-translation', id: segment.id, translation });
+}
+
+async function transcribeChunk(chunk, language, settings, chunkSession) {
+  const transcriber = await getTranscriber(settings.modelSize);
   const startedAt = performance.now();
   const raw = await transcriber.transcribe(chunk.samples, language.whisperLanguage);
   if (chunkSession !== session) return;
@@ -50,10 +75,15 @@ async function transcribeChunk(chunk, language, modelSize, chunkSession) {
     console.log(`[LinguaLens] empty transcript (${latencyMs} ms)`);
     return;
   }
-  const segment = { text, start: chunk.startSample / SAMPLE_RATE, end: chunk.endSample / SAMPLE_RATE };
+  const segment = { id: segments.length, text, start: chunk.startSample / SAMPLE_RATE, end: chunk.endSample / SAMPLE_RATE, translation: null };
   segments.push(segment);
   console.log(`[LinguaLens] ${segment.start.toFixed(1)}-${segment.end.toFixed(1)} s (${latencyMs} ms): ${text}`);
-  send({ type: 'caption', ...segment, translation: null, latencyMs });
+  send({ type: 'caption', ...segment, latencyMs });
+  if (settings.showTranslation) {
+    translationChain = translationChain
+      .then(() => translateSegment(segment, language, chunkSession))
+      .catch((error) => send({ type: 'status', state: 'translation-error', message: String(error?.message || error) }));
+  }
 }
 
 async function start(streamId, rawSettings) {
@@ -64,13 +94,19 @@ async function start(streamId, rawSettings) {
   session += 1;
   const chunkSession = session;
   segments = [];
+  translationChain = Promise.resolve();
   chunker = new SpeechChunker();
-  queue = new DropOldestQueue((chunk) => transcribeChunk(chunk, language, settings.modelSize, chunkSession), {
+  queue = new DropOldestQueue((chunk) => transcribeChunk(chunk, language, settings, chunkSession), {
     maxPending: 2,
     onDrop: (chunk) => console.warn(`[LinguaLens] dropped chunk at ${(chunk.startSample / SAMPLE_RATE).toFixed(1)} s to stay real time`),
     onError: (error) => send({ type: 'status', state: 'error', message: String(error?.message || error) })
   });
-  getTranscriber(settings.modelSize).catch((error) => send({ type: 'status', state: 'error', message: `Model load failed: ${String(error?.message || error)}` }));
+  getTranscriber(settings.modelSize)
+    .then(() => {
+      if (settings.showTranslation) return getTranslator(language.code, language.translateTo);
+      return null;
+    })
+    .catch((error) => send({ type: 'status', state: 'error', message: `Model load failed: ${String(error?.message || error)}` }));
 
   stream = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
