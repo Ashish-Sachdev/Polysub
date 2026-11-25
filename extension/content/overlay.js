@@ -1,5 +1,6 @@
 import { tokenize } from './tokenize.js';
 import { pickTarget, overlayPosition } from './layout.js';
+import { addVocabEntry } from '../vocab.js';
 
 export function createOverlay() {
   let host = null;
@@ -9,6 +10,8 @@ export function createOverlay() {
   let captionsEl = null;
   let debugEl = null;
   let levelEl = null;
+  let tooltipEl = null;
+  let pausedQueue = null;
   let settings = { showTranslation: true, fontSize: 28, debug: false };
   let repositionTimer = null;
   let statusTimer = null;
@@ -80,12 +83,23 @@ export function createOverlay() {
     levelEl.textContent = 'RMS 0.000';
     debugEl.append(levelEl);
     shadow.append(link, rootEl, debugEl);
+    shadow.addEventListener('click', (event) => {
+      const span = event.target.closest?.('.ll-word');
+      if (span) {
+        event.stopPropagation();
+        openTooltip(span);
+        return;
+      }
+      if (!event.target.closest?.('.ll-tooltip')) closeTooltip();
+    });
     mountPoint().append(host);
     applySettings();
     reposition();
     window.addEventListener('resize', reposition);
     window.addEventListener('scroll', reposition, true);
     document.addEventListener('fullscreenchange', reposition);
+    document.addEventListener('keydown', onKeydown);
+    document.addEventListener('click', closeTooltip);
     repositionTimer = setInterval(reposition, 1000);
   }
 
@@ -96,6 +110,10 @@ export function createOverlay() {
     window.removeEventListener('resize', reposition);
     window.removeEventListener('scroll', reposition, true);
     document.removeEventListener('fullscreenchange', reposition);
+    pausedQueue = null;
+    closeTooltip();
+    document.removeEventListener('keydown', onKeydown);
+    document.removeEventListener('click', closeTooltip);
     host.remove();
     host = null;
     shadow = null;
@@ -104,6 +122,7 @@ export function createOverlay() {
     captionsEl = null;
     debugEl = null;
     levelEl = null;
+    tooltipEl = null;
   }
 
   function showStatus(text, { autoHideMs = 0 } = {}) {
@@ -144,13 +163,90 @@ export function createOverlay() {
     captionsEl.append(caption);
     while (captionsEl.children.length > MAX_CAPTIONS) captionsEl.firstElementChild.remove();
     [...captionsEl.children].forEach((el, index, all) => el.classList.toggle('ll-old', index < all.length - 1));
-    setTimeout(() => caption.remove(), CAPTION_TTL_MS);
+    const expire = () => {
+      if (pausedQueue) {
+        setTimeout(expire, 1000);
+        return;
+      }
+      caption.remove();
+    };
+    setTimeout(expire, CAPTION_TTL_MS);
   }
 
   function setTranslation(message) {
+    if (pausedQueue) {
+      const queued = pausedQueue.find((m) => m.id === message.id);
+      if (queued) queued.translation = message.translation;
+    }
     if (!captionsEl) return;
     const caption = captionsEl.querySelector(`.ll-caption[data-id="${message.id}"]`);
     if (caption) caption.querySelector('.ll-translation').textContent = message.translation;
+  }
+
+  function closeTooltip() {
+    if (tooltipEl) tooltipEl.remove();
+    tooltipEl = null;
+    if (pausedQueue) {
+      const queued = pausedQueue;
+      pausedQueue = null;
+      queued.slice(-MAX_CAPTIONS).forEach((message) => addCaption(message));
+    }
+  }
+
+  function onKeydown(event) {
+    if (event.key === 'Escape') closeTooltip();
+  }
+
+  async function saveWord(entry, button) {
+    const { vocab = [] } = await chrome.storage.local.get('vocab');
+    await chrome.storage.local.set({ vocab: addVocabEntry(vocab, entry) });
+    button.textContent = 'Saved ✓';
+    button.disabled = true;
+  }
+
+  function openTooltip(span) {
+    closeTooltip();
+    pausedQueue = pausedQueue ?? [];
+    const word = span.dataset.word;
+    const sentence = span.closest('.ll-original').textContent;
+    tooltipEl = document.createElement('div');
+    tooltipEl.className = 'll-tooltip';
+    const wordEl = document.createElement('strong');
+    wordEl.textContent = word;
+    const translationEl = document.createElement('span');
+    translationEl.className = 'll-tooltip-translation';
+    translationEl.textContent = '…';
+    const saveButton = document.createElement('button');
+    saveButton.type = 'button';
+    saveButton.className = 'll-save';
+    saveButton.textContent = 'Save';
+    saveButton.disabled = true;
+    tooltipEl.append(wordEl, translationEl, saveButton);
+    shadow.append(tooltipEl);
+    const rect = span.getBoundingClientRect();
+    tooltipEl.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+    tooltipEl.style.top = `${Math.round(rect.top - 8)}px`;
+    tooltipEl.addEventListener('click', (event) => event.stopPropagation());
+
+    const current = tooltipEl;
+    chrome.runtime.sendMessage({ target: 'background', type: 'translate-word', word }).then(
+      (response) => {
+        if (tooltipEl !== current) return;
+        if (!response?.ok) {
+          translationEl.textContent = response?.error ?? 'Translation failed';
+          return;
+        }
+        translationEl.textContent = response.translation;
+        saveButton.disabled = false;
+        saveButton.addEventListener('click', (event) => {
+          event.stopPropagation();
+          saveWord({ word, translation: response.translation, sentence, language: settings.audioLanguage ?? null, savedAt: new Date().toISOString() }, saveButton);
+        });
+      },
+      (error) => {
+        if (tooltipEl === current) translationEl.textContent = String(error?.message || error);
+      }
+    );
   }
 
   function handle(message) {
@@ -178,11 +274,16 @@ export function createOverlay() {
         showStatus(`LinguaLens: ${message.message}`);
       } else if (message.state === 'translation-error') {
         console.warn('[LinguaLens] translation failed', message.message);
+      } else if (message.state === 'no-audio') {
+        showStatus('No audio detected. Is the video playing?');
+      } else if (message.state === 'audio-resumed') {
+        if (statusEl) statusEl.hidden = true;
       }
       return;
     }
     if (message.type === 'caption') {
-      addCaption(message);
+      if (pausedQueue) pausedQueue.push({ ...message });
+      else addCaption(message);
       return;
     }
     if (message.type === 'caption-translation') {

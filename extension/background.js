@@ -1,4 +1,5 @@
 const OFFSCREEN_URL = 'offscreen.html';
+let transcriptChain = Promise.resolve();
 
 async function getState() {
   const { capture } = await chrome.storage.session.get('capture');
@@ -29,6 +30,33 @@ function notifyPopup(message) {
   chrome.runtime.sendMessage({ ...message, target: 'popup' }).catch(() => {});
 }
 
+function updateTranscript(change) {
+  transcriptChain = transcriptChain
+    .then(async () => {
+      const { transcript = [] } = await chrome.storage.session.get('transcript');
+      await chrome.storage.session.set({ transcript: change(transcript) });
+    })
+    .catch((error) => console.error('[LinguaLens] transcript write failed', error));
+  return transcriptChain;
+}
+
+async function updateSettings(settings) {
+  const current = await getState();
+  await chrome.storage.local.set({ settings });
+  if (!current) return { ok: true, live: false };
+  await chrome.storage.session.set({ capture: { ...current, settings } });
+  await sendToTab(current.tabId, { target: 'content', type: 'config', settings });
+  try {
+    await chrome.runtime.sendMessage({ target: 'offscreen', type: 'config', settings });
+  } catch {}
+  return { ok: true, live: true };
+}
+
+async function translateWord(word) {
+  if (!(await hasOffscreen())) return { ok: false, error: 'Start LinguaLens to translate words' };
+  return chrome.runtime.sendMessage({ target: 'offscreen', type: 'translate-word', word });
+}
+
 async function ensureContentScript(tabId) {
   try {
     await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' });
@@ -45,6 +73,8 @@ async function startCapture({ tabId, streamId, settings }) {
   await ensureOffscreen();
   await ensureContentScript(tabId);
   await sendToTab(tabId, { target: 'content', type: 'config', settings });
+  await updateTranscript(() => []);
+  await chrome.storage.session.remove('lastStatus');
   await chrome.storage.session.set({ capture: { tabId, settings } });
 
   const response = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', streamId, settings });
@@ -69,6 +99,9 @@ async function stopCapture() {
 }
 
 async function relayFromOffscreen(message) {
+  if (message.type === 'caption') updateTranscript((list) => [...list, { id: message.id, text: message.text, start: message.start, end: message.end, translation: message.translation ?? null }]);
+  if (message.type === 'caption-translation') updateTranscript((list) => list.map((s) => (s.id === message.id ? { ...s, translation: message.translation } : s)));
+  if (message.type === 'status') chrome.storage.session.set({ lastStatus: message });
   const current = await getState();
   if (!current) return;
   await sendToTab(current.tabId, { ...message, target: 'content' });
@@ -90,7 +123,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message.type === 'get-state') {
-    getState().then((state) => sendResponse({ capturing: Boolean(state), tabId: state?.tabId ?? null }));
+    getState().then(async (state) => {
+      const { lastStatus = null } = await chrome.storage.session.get('lastStatus');
+      sendResponse({ capturing: Boolean(state), tabId: state?.tabId ?? null, lastStatus });
+    });
+    return true;
+  }
+
+  if (message.type === 'update-settings') {
+    updateSettings(message.settings).then(sendResponse, (error) => sendResponse({ ok: false, error: String(error?.message || error) }));
+    return true;
+  }
+
+  if (message.type === 'translate-word') {
+    translateWord(message.word).then(sendResponse, (error) => sendResponse({ ok: false, error: String(error?.message || error) }));
     return true;
   }
 

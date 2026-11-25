@@ -21,6 +21,12 @@ let transcriberSize = null;
 let translatorPromise = null;
 let translatorKey = null;
 let translationChain = Promise.resolve();
+let activeSettings = null;
+let activeLanguage = null;
+let lastAudioAt = 0;
+let noAudioWarned = false;
+const NO_AUDIO_MS = 10000;
+const AUDIBLE_RMS = 0.003;
 
 function send(message) {
   chrome.runtime.sendMessage({ ...message, target: 'background' }).catch(() => {});
@@ -79,7 +85,7 @@ async function transcribeChunk(chunk, language, settings, chunkSession) {
   segments.push(segment);
   console.log(`[LinguaLens] ${segment.start.toFixed(1)}-${segment.end.toFixed(1)} s (${latencyMs} ms): ${text}`);
   send({ type: 'caption', ...segment, latencyMs });
-  if (settings.showTranslation) {
+  if (activeSettings?.showTranslation) {
     translationChain = translationChain
       .then(() => translateSegment(segment, language, chunkSession))
       .catch((error) => send({ type: 'status', state: 'translation-error', message: String(error?.message || error) }));
@@ -91,6 +97,10 @@ async function start(streamId, rawSettings) {
 
   const settings = { ...DEFAULT_SETTINGS, ...(rawSettings ?? {}) };
   const language = getLanguage(settings.audioLanguage);
+  activeSettings = settings;
+  activeLanguage = language;
+  lastAudioAt = performance.now();
+  noAudioWarned = false;
   session += 1;
   const chunkSession = session;
   segments = [];
@@ -129,7 +139,19 @@ async function start(streamId, rawSettings) {
 
   captureNode.port.onmessage = (event) => {
     const frame = event.data;
-    send({ type: 'levels', rms: computeRms(frame) });
+    const rms = computeRms(frame);
+    send({ type: 'levels', rms });
+    const now = performance.now();
+    if (rms >= AUDIBLE_RMS) {
+      lastAudioAt = now;
+      if (noAudioWarned) {
+        noAudioWarned = false;
+        send({ type: 'status', state: 'audio-resumed' });
+      }
+    } else if (!noAudioWarned && now - lastAudioAt >= NO_AUDIO_MS) {
+      noAudioWarned = true;
+      send({ type: 'status', state: 'no-audio' });
+    }
     const chunk = chunker?.push(frame);
     if (chunk) queue.push(chunk);
   };
@@ -142,6 +164,8 @@ async function start(streamId, rawSettings) {
 
 async function stop() {
   session += 1;
+  activeSettings = null;
+  activeLanguage = null;
   if (queue) {
     queue.clear();
     queue = null;
@@ -183,6 +207,26 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === 'stop') {
     stop().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (message.type === 'config') {
+    if (activeSettings) activeSettings = { ...activeSettings, ...message.settings };
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === 'translate-word') {
+    if (!activeLanguage) {
+      sendResponse({ ok: false, error: 'LinguaLens is not running' });
+      return false;
+    }
+    getTranslator(activeLanguage.code, activeLanguage.translateTo)
+      .then((translator) => translator.translate(message.word))
+      .then(
+        (translation) => sendResponse({ ok: true, translation }),
+        (error) => sendResponse({ ok: false, error: String(error?.message || error) })
+      );
     return true;
   }
 

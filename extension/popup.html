@@ -6,11 +6,16 @@
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-<h1>LinguaLens</h1>
-<label for="audio-language">Audio language</label>
-<select id="audio-language"></select>
-<button id="toggle" type="button">Start</button>
+<header><h1>LinguaLens</h1><span class="badge">100% on-device</span></header>
+<label class="field">Audio language <select id="audio-language"></select></label>
+<label class="field">Model <select id="model-size"><option value="tiny">Tiny · fastest</option><option value="base">Base · balanced</option><option value="small">Small · most accurate</option></select></label>
+<label class="check"><input type="checkbox" id="show-translation"> Show translation</label>
+<label class="field">Subtitle size <span id="font-size-value"></span><input type="range" id="font-size" min="18" max="44" step="2"></label>
+<p id="restart-hint" class="hint" hidden>Restart to apply language or model changes.</p>
+<button id="toggle" type="button" class="primary">Start</button>
+<div id="progress" hidden><div id="progress-fill"></div></div>
 <p id="status">Idle</p>
+<div class="exports"><button id="export-srt" type="button">Export SRT</button><button id="export-vocab" type="button">Export vocab CSV</button></div>
 <script type="module" src="popup.js"></script>
 </body>
 </html>

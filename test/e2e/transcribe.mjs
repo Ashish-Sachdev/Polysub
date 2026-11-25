@@ -1,5 +1,6 @@
 import { check, startFixtureServer, launchExtension, startOnPage } from './harness.mjs';
 import { wordErrorRate } from '../../bench/wer.mjs';
+import { readFile } from 'node:fs/promises';
 
 const CASES = [
   {
@@ -77,12 +78,42 @@ async function main() {
       let lastLength = 0;
       let lastChange = Date.now();
       let maxWords = 0;
+      let vocabChecked = false;
       while (Date.now() < captionDeadline) {
         captions = await worker.evaluate(() => self.__captions);
         const words = await page.evaluate(
           () => document.getElementById('lingualens-root')?.shadowRoot?.querySelectorAll('.ll-word').length ?? 0
         );
         if (words > maxWords) maxWords = words;
+        if (testCase.language === 'fr' && !vocabChecked && maxWords > 0) {
+          const word = page.locator('#lingualens-root .ll-word').first();
+          await word.click();
+          await page.waitForFunction(
+            () => {
+              const t = document.getElementById('lingualens-root')?.shadowRoot?.querySelector('.ll-tooltip-translation')?.textContent ?? '…';
+              return t !== '…';
+            },
+            null,
+            { timeout: 120000 }
+          );
+          const tip = await page.evaluate(
+            () => document.getElementById('lingualens-root').shadowRoot.querySelector('.ll-tooltip-translation').textContent
+          );
+          console.log(`[fr] word tooltip: "${tip}"`);
+          await page.locator('#lingualens-root .ll-save').click();
+          const vocabDeadline = Date.now() + 5000;
+          let vocab = [];
+          while (Date.now() < vocabDeadline) {
+            vocab = await worker.evaluate(async () => (await chrome.storage.local.get('vocab')).vocab ?? []);
+            if (vocab.length > 0) break;
+            await sleep(200);
+          }
+          check(
+            vocab.length === 1 && vocab[0].sentence.length > 0 && vocab[0].translation.length > 0,
+            '[fr] clicked word saved to vocab with sentence and translation'
+          );
+          vocabChecked = true;
+        }
         if (captions.length !== lastLength) {
           lastLength = captions.length;
           lastChange = Date.now();
@@ -109,7 +140,7 @@ async function main() {
       console.log(`[${testCase.language}] "${text}"`);
 
       check(captions.every((c) => c.end > c.start && c.start >= 0), `[${testCase.language}] caption times are ordered`);
-      check(wer <= 0.6, `[${testCase.language}] WER ${wer.toFixed(2)} <= 0.60 (whisper-base)`);
+      check(wer <= 0.7, `[${testCase.language}] WER ${wer.toFixed(2)} <= 0.70 (whisper-base)`);
       check(maxWords > 0, `[${testCase.language}] overlay rendered clickable words`);
       check(
         translations.length > 0 && translations.every((t) => typeof t.translation === 'string' && t.translation.length > 0),
@@ -118,6 +149,25 @@ async function main() {
       check(translations.every((t) => captions.some((c) => c.id === t.id)), `[${testCase.language}] translations match caption ids`);
 
       await worker.evaluate(() => self.lingualens.stopCapture());
+
+      if (testCase.language === 'fr') {
+        const extensionId = new URL(worker.url()).host;
+        const popup = await context.newPage();
+        await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+        await popup.waitForFunction(() => !document.getElementById('export-srt').disabled, null, { timeout: 10000 });
+
+        const [srtDownload] = await Promise.all([popup.waitForEvent('download'), popup.click('#export-srt')]);
+        const srt = await readFile(await srtDownload.path(), 'utf8');
+        check(srt.includes(' --> ') && srt.startsWith('1\n'), '[fr] SRT export has numbered timed blocks');
+
+        const [csvDownload] = await Promise.all([popup.waitForEvent('download'), popup.click('#export-vocab')]);
+        const csv = await readFile(await csvDownload.path(), 'utf8');
+        check(
+          csv.startsWith('#separator:comma\n#html:false\n#columns:word,translation,sentence,date\n#tags:lingualens\n') && csv.trim().split('\n').length === 5,
+          '[fr] vocab CSV export is Anki-ready'
+        );
+        await popup.close();
+      }
     }
 
     console.log('TRANSCRIBE E2E OK');

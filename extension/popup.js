@@ -1,25 +1,119 @@
 import { LANGUAGES, DEFAULT_SETTINGS } from './languages.js';
+import { segmentsToSrt } from './srt.js';
+import { vocabToCsv, localDate } from './vocab.js';
 
 const select = document.getElementById('audio-language');
+const modelSelect = document.getElementById('model-size');
+const translationBox = document.getElementById('show-translation');
+const fontRange = document.getElementById('font-size');
+const fontValue = document.getElementById('font-size-value');
+const restartHint = document.getElementById('restart-hint');
 const button = document.getElementById('toggle');
+const progressEl = document.getElementById('progress');
+const progressFill = document.getElementById('progress-fill');
 const statusEl = document.getElementById('status');
+const srtButton = document.getElementById('export-srt');
+const vocabButton = document.getElementById('export-vocab');
 
 let tab = null;
 let settings = { ...DEFAULT_SETTINGS };
 let runningHere = false;
+let startedSettings = null;
 
 function setStatus(text, isError = false) {
   statusEl.textContent = text;
   statusEl.classList.toggle('error', isError);
 }
 
+function setProgress(percent) {
+  if (percent === null) {
+    progressEl.hidden = true;
+  } else {
+    progressEl.hidden = false;
+    progressFill.style.width = `${percent}%`;
+  }
+}
+
+function showStatusMessage(message) {
+  switch (message.state) {
+    case 'loading-model':
+      setStatus(`Downloading model… ${message.progress}%`);
+      setProgress(message.progress);
+      break;
+    case 'model-ready':
+      setProgress(null);
+      setStatus(`Listening · ${message.device}`);
+      break;
+    case 'no-audio':
+      setStatus('No audio detected. Is the video playing?');
+      break;
+    case 'audio-resumed':
+      setStatus('Listening');
+      break;
+    case 'error':
+      setProgress(null);
+      setStatus(`Error: ${message.message}`, true);
+      break;
+    case 'translation-error':
+      setStatus(`Translation failed: ${message.message}`, true);
+      break;
+    case 'stopped':
+    case 'ended':
+      setProgress(null);
+      render({ capturing: false, tabId: null });
+      break;
+    default:
+      break;
+  }
+}
+
 function render(state) {
   runningHere = state.capturing && state.tabId === tab?.id;
   button.textContent = runningHere ? 'Stop' : 'Start';
   button.classList.toggle('running', runningHere);
+  if (!runningHere) {
+    startedSettings = null;
+    restartHint.hidden = true;
+  }
   if (runningHere) setStatus('Capturing this tab');
   else if (state.capturing) setStatus('Capturing another tab. Start moves it here.');
   else setStatus('Idle');
+}
+
+function updateRestartHint() {
+  restartHint.hidden = !(
+    runningHere &&
+    startedSettings &&
+    (startedSettings.audioLanguage !== settings.audioLanguage || startedSettings.modelSize !== settings.modelSize)
+  );
+}
+
+async function saveSettings() {
+  await chrome.runtime.sendMessage({ target: 'background', type: 'update-settings', settings });
+  updateRestartHint();
+}
+
+async function refreshExports() {
+  const { transcript = [] } = await chrome.storage.session.get('transcript');
+  const { vocab = [] } = await chrome.storage.local.get('vocab');
+  srtButton.disabled = transcript.length === 0;
+  vocabButton.disabled = vocab.length === 0;
+  vocabButton.textContent = vocab.length ? `Export vocab CSV (${vocab.length})` : 'Export vocab CSV';
+}
+
+function download(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function today() {
+  return localDate(Date.now());
 }
 
 async function init() {
@@ -32,13 +126,43 @@ async function init() {
   const stored = await chrome.storage.local.get('settings');
   settings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
   select.value = settings.audioLanguage;
+  modelSelect.value = settings.modelSize;
+  translationBox.checked = settings.showTranslation;
+  fontRange.value = String(settings.fontSize);
+  fontValue.textContent = `${settings.fontSize}px`;
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  render(await chrome.runtime.sendMessage({ target: 'background', type: 'get-state' }));
+  const state = await chrome.runtime.sendMessage({ target: 'background', type: 'get-state' });
+  render(state);
+  if (runningHere) {
+    const { capture } = await chrome.storage.session.get('capture');
+    startedSettings = capture?.settings ?? null;
+    if (state.lastStatus) showStatusMessage(state.lastStatus);
+  }
+  await refreshExports();
 }
 
 select.addEventListener('change', () => {
   settings = { ...settings, audioLanguage: select.value };
-  chrome.storage.local.set({ settings });
+  saveSettings();
+});
+
+modelSelect.addEventListener('change', () => {
+  settings = { ...settings, modelSize: modelSelect.value };
+  saveSettings();
+});
+
+translationBox.addEventListener('change', () => {
+  settings = { ...settings, showTranslation: translationBox.checked };
+  saveSettings();
+});
+
+fontRange.addEventListener('input', () => {
+  fontValue.textContent = `${fontRange.value}px`;
+});
+
+fontRange.addEventListener('change', () => {
+  settings = { ...settings, fontSize: Number(fontRange.value) };
+  saveSettings();
 });
 
 button.addEventListener('click', async () => {
@@ -47,7 +171,9 @@ button.addEventListener('click', async () => {
     button.disabled = true;
     await chrome.runtime.sendMessage({ target: 'background', type: 'stop' });
     button.disabled = false;
+    setProgress(null);
     render({ capturing: false, tabId: null });
+    refreshExports();
     return;
   }
 
@@ -73,16 +199,28 @@ button.addEventListener('click', async () => {
     setStatus(`Start failed: ${response?.error ?? 'unknown error'}`, true);
     return;
   }
+  startedSettings = { ...settings };
   render({ capturing: true, tabId: tab.id });
+});
+
+srtButton.addEventListener('click', async () => {
+  const { transcript = [] } = await chrome.storage.session.get('transcript');
+  download(`lingualens-${today()}.srt`, segmentsToSrt(transcript), 'application/x-subrip');
+});
+
+vocabButton.addEventListener('click', async () => {
+  const { vocab = [] } = await chrome.storage.local.get('vocab');
+  download(`lingualens-vocab-${today()}.csv`, vocabToCsv(vocab), 'text/csv');
 });
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.target !== 'popup') return false;
-  if (message.type === 'status' && message.state === 'stopped') render({ capturing: false, tabId: null });
-  if (message.type === 'status' && message.state === 'error') setStatus(`Error: ${message.message}`, true);
-  if (message.type === 'status' && message.state === 'loading-model') setStatus(`Downloading model… ${message.progress}%`);
-  if (message.type === 'status' && message.state === 'model-ready') setStatus(`Listening · ${message.device}`);
+  if (message.type === 'status') showStatusMessage(message);
   return false;
+});
+
+chrome.storage.onChanged.addListener(() => {
+  refreshExports();
 });
 
 init();

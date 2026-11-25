@@ -49,13 +49,23 @@ test('every referenced file exists', () => {
     'content/layout.js',
     'content/tokenize.js',
     'audio/chunker.js',
-    'audio/queue.js'
+    'audio/queue.js',
+    'srt.js',
+    'vocab.js',
+    'icons/icon-16.png',
+    'icons/icon-32.png',
+    'icons/icon-48.png',
+    'icons/icon-128.png'
   );
   for (const file of files) assert.ok(existsSync(extensionDir + file), file);
 });
 
 test('content modules are web accessible', () => {
   assert.ok(manifest.web_accessible_resources[0].resources.includes('content/*.js'));
+});
+
+test('vocab module is web accessible', () => {
+  assert.ok(manifest.web_accessible_resources[0].resources.includes('vocab.js'));
 });
 
 test('runtime libraries are copied into lib/', () => {
