@@ -6,6 +6,7 @@
   "description": "On-device live subtitles for any tab's audio, for language learners.",
   "scripts": {
     "test": "node --test test/*.test.mjs",
+    "bench": "node bench/run.mjs",
     "test:e2e": "node test/e2e/smoke.mjs",
     "copy-lib": "node scripts/copy-lib.mjs",
     "postinstall": "node scripts/copy-lib.mjs",

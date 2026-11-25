@@ -1,10 +1,13 @@
 import { pipeline } from './ml-env.js';
-import { whisperModelId, backendConfig } from './models.js';
+import { whisperModelId, backendConfig, maxNewTokens } from './models.js';
 
 async function hasWebGPU() {
   if (!navigator.gpu) return false;
   try {
-    return Boolean(await navigator.gpu.requestAdapter());
+    const adapter = await navigator.gpu.requestAdapter();
+    // A software adapter (SwiftShader) is slower than wasm, so treat it as no WebGPU.
+    if (!adapter || adapter.info?.isFallbackAdapter === true || adapter.info?.architecture === 'swiftshader') return false;
+    return true;
   } catch {
     return false;
   }
@@ -31,7 +34,7 @@ export async function createTranscriber({ modelSize, onProgress }) {
     modelId,
     device: config.device,
     async transcribe(samples, whisperLanguage) {
-      const output = await asr(samples, { language: whisperLanguage, task: 'transcribe' });
+      const output = await asr(samples, { language: whisperLanguage, task: 'transcribe', max_new_tokens: maxNewTokens(samples.length) });
       return output.text;
     }
   };

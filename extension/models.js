@@ -15,3 +15,8 @@ export function backendConfig(hasWebGPU) {
     ? { device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' } }
     : { device: 'wasm', dtype: 'q8' };
 }
+
+// Speech rarely exceeds ~8 tokens/s; capping output stops Whisper's repetition loops early.
+export function maxNewTokens(sampleCount, sampleRate = 16000) {
+  return Math.min(440, Math.ceil((sampleCount / sampleRate) * 8) + 16);
+}

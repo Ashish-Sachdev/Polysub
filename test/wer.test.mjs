@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalize, wordErrorRate } from '../bench/wer.mjs';
+import { normalize, wordErrorCounts, wordErrorRate } from '../bench/wer.mjs';
 
 test('identical text has zero error', () => {
   assert.equal(wordErrorRate('the cat sat down', 'the cat sat down'), 0);
@@ -33,4 +33,9 @@ test('empty reference and hypothesis', () => {
 
 test('normalize strips punctuation and folds case', () => {
   assert.deepEqual(normalize('Ça VA, très bien!'), ['ça', 'va', 'très', 'bien']);
+});
+
+test('wordErrorCounts returns raw counts', () => {
+  assert.deepEqual(wordErrorCounts('the cat sat down', 'the cat sat up'), { errors: 1, referenceWords: 4 });
+  assert.deepEqual(wordErrorCounts('', 'a'), { errors: 1, referenceWords: 0 });
 });

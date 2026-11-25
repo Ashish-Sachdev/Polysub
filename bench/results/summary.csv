@@ -1,0 +1,5 @@
+model,device,language,clips,chunks,load_ms,mean_latency_ms,p90_latency_ms,mean_rtf,wer
+tiny,wasm,en,5,13,4155,1960,2124,0.616,0.17
+tiny,wasm,fr,5,15,4155,2107,2512,0.601,0.667
+base,wasm,en,5,13,5697,3982,4481,1.263,0.089
+base,wasm,fr,5,15,5697,4198,4903,1.197,0.482

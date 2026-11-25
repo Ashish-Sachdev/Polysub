@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { whisperModelId, backendConfig } from '../extension/models.js';
+import { whisperModelId, backendConfig, maxNewTokens } from '../extension/models.js';
 
 test('maps model sizes to Hugging Face ids', () => {
   assert.equal(whisperModelId('base'), 'onnx-community/whisper-base');
@@ -13,4 +13,9 @@ test('picks a backend config per device', () => {
     dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }
   });
   assert.deepEqual(backendConfig(false), { device: 'wasm', dtype: 'q8' });
+});
+
+test('caps output tokens by audio length', () => {
+  assert.equal(maxNewTokens(160000), 96);
+  assert.equal(maxNewTokens(16000 * 100), 440);
 });

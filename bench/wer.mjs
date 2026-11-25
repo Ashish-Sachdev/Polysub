@@ -9,10 +9,9 @@ export function normalize(text) {
     .filter(Boolean);
 }
 
-export function wordErrorRate(reference, hypothesis) {
+export function wordErrorCounts(reference, hypothesis) {
   const ref = normalize(reference);
   const hyp = normalize(hypothesis);
-  if (ref.length === 0) return hyp.length === 0 ? 0 : 1;
 
   let previous = Array.from({ length: hyp.length + 1 }, (_, i) => i);
   for (let i = 1; i <= ref.length; i += 1) {
@@ -26,5 +25,11 @@ export function wordErrorRate(reference, hypothesis) {
     }
     previous = current;
   }
-  return previous[hyp.length] / ref.length;
+  return { errors: previous[hyp.length], referenceWords: ref.length };
+}
+
+export function wordErrorRate(reference, hypothesis) {
+  const { errors, referenceWords } = wordErrorCounts(reference, hypothesis);
+  if (referenceWords === 0) return errors === 0 ? 0 : 1;
+  return errors / referenceWords;
 }
