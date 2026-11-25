@@ -1,4 +1,4 @@
-import { pipeline } from './ml-env.js';
+import { pipeline, Tensor } from './ml-env.js';
 import { whisperModelId, backendConfig, maxNewTokens, resolveModelSize } from './models.js';
 
 async function getGpuAdapter() {
@@ -52,6 +52,21 @@ export async function createTranscriber({ modelSize, onProgress }) {
         text: output.text ?? '',
         chunks: Array.isArray(output.chunks) && output.chunks.length > 0 ? output.chunks : [{ text: output.text ?? '', timestamp: [0, null] }]
       };
+    },
+    // transformers.js forces English when no language is given; read Whisper's language token directly instead.
+    async detectLanguage(samples) {
+      const { input_features } = await asr.processor(samples);
+      const gc = asr.model.generation_config;
+      const out = await asr.model.generate({
+        inputs: input_features,
+        decoder_input_ids: new Tensor('int64', BigInt64Array.from([BigInt(gc.decoder_start_token_id)]), [1, 1]),
+        max_new_tokens: 1,
+        return_dict_in_generate: true
+      });
+      const sequence = out.sequences ?? out;
+      const token = Number(sequence.data[sequence.data.length - 1]);
+      const entry = Object.entries(gc.lang_to_id).find(([, id]) => id === token);
+      return entry ? entry[0].slice(2, -2) : null;
     }
   };
 }

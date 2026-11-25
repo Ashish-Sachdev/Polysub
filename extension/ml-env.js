@@ -1,4 +1,4 @@
-import { pipeline, env } from './lib/transformers.min.js';
+import { pipeline, Tensor, env } from './lib/transformers.min.js';
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -10,4 +10,4 @@ env.backends.onnx.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
 env.backends.onnx.wasm.proxy = false;
 env.backends.onnx.wasm.numThreads = 1;
 
-export { pipeline };
+export { pipeline, Tensor };

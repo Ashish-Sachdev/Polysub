@@ -14,6 +14,11 @@ export function pickTarget(candidates) {
   return video ?? iframe;
 }
 
+export function avoidRect(position, captionRect, viewport) {
+  if (!captionRect || captionRect.height <= 0) return position;
+  return { ...position, bottom: Math.max(position.bottom, Math.round(viewport.height - captionRect.top + 8)) };
+}
+
 export function overlayPosition(rect, viewport) {
   if (rect === null) {
     return {

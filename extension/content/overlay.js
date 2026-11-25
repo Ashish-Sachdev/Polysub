@@ -1,5 +1,5 @@
 import { tokenize } from './tokenize.js';
-import { pickTarget, overlayPosition } from './layout.js';
+import { pickTarget, overlayPosition, avoidRect } from './layout.js';
 import { addVocabEntry } from '../vocab.js';
 
 export function createOverlay() {
@@ -36,6 +36,23 @@ export function createOverlay() {
       });
   }
 
+  function nativeCaptionRect() {
+    // Sites' own captions (YouTube, video.js, Shaka, Plyr) sit where ours would; stack above them.
+    const SELECTORS = ['.ytp-caption-window-container .caption-window', '.vjs-text-track-display', '.shaka-text-container', '.plyr__captions', '[class*="caption-window"]'];
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const selector of SELECTORS) {
+      for (const el of document.querySelectorAll(selector)) {
+        if (!el.textContent.trim()) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        top = Math.min(top, rect.top);
+        bottom = Math.max(bottom, rect.top + rect.height);
+      }
+    }
+    return top === Infinity ? null : { top, height: bottom - top };
+  }
+
   function mountPoint() {
     const fs = document.fullscreenElement;
     return fs && fs.tagName !== 'VIDEO' ? fs : document.documentElement;
@@ -49,7 +66,10 @@ export function createOverlay() {
     const rect = fs
       ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
       : pickTarget(collectCandidates());
-    const pos = overlayPosition(rect, { width: window.innerWidth, height: window.innerHeight });
+    const pos = avoidRect(overlayPosition(rect, { width: window.innerWidth, height: window.innerHeight }), nativeCaptionRect(), {
+      width: window.innerWidth,
+      height: window.innerHeight
+    });
     rootEl.style.left = `${pos.left}px`;
     rootEl.style.bottom = `${pos.bottom}px`;
     rootEl.style.maxWidth = `${pos.maxWidth}px`;
@@ -343,6 +363,12 @@ export function createOverlay() {
         showStatus('No audio detected. Is the video playing?');
       } else if (message.state === 'audio-resumed') {
         if (statusEl) statusEl.hidden = true;
+      } else if (message.state === 'language-detected') {
+        showStatus(`${message.name} detected`, { autoHideMs: 2500 });
+      } else if (message.state === 'language-unsupported') {
+        showStatus(`Detected ${message.name}. LinguaLens supports English and French.`);
+      } else if (message.state === 'language-mismatch') {
+        showStatus(`This sounds like ${message.name}. Set Audio language to Auto-detect or ${message.name}.`, { autoHideMs: 10000 });
       }
       return;
     }

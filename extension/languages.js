@@ -8,8 +8,10 @@ export const TRANSLATION_MODELS = {
   'en-fr': 'Xenova/opus-mt-en-fr'
 };
 
+export const AUTO_LANGUAGE = 'auto';
+
 export const DEFAULT_SETTINGS = {
-  audioLanguage: 'fr',
+  audioLanguage: AUTO_LANGUAGE,
   modelSize: 'auto',
   showTranslation: true,
   fontSize: 28
@@ -19,6 +21,18 @@ export function getLanguage(code) {
   const language = LANGUAGES[code];
   if (!language) throw new Error(`Unsupported language: ${code}`);
   return language;
+}
+
+export function languageForCode(code) {
+  return LANGUAGES[code] ?? null;
+}
+
+export function languageName(code) {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
 }
 
 export function translationModelFor(from, to) {

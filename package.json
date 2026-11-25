@@ -1,6 +1,6 @@
 {
   "name": "lingualens",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "On-device live subtitles for any tab's audio, for language learners.",
@@ -11,7 +11,8 @@
     "copy-lib": "node scripts/copy-lib.mjs",
     "postinstall": "node scripts/copy-lib.mjs",
     "test:e2e:transcribe": "node test/e2e/transcribe.mjs",
-    "test:e2e:stream": "node test/e2e/stream.mjs"
+    "test:e2e:stream": "node test/e2e/stream.mjs",
+    "test:e2e:language": "node test/e2e/language.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2"

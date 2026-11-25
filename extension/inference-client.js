@@ -44,7 +44,8 @@ export async function createTranscriber({ modelSize, onProgress }) {
   const info = await call('load-transcriber', { modelSize });
   return {
     ...info,
-    transcribeTimestamped: (samples, language) => call('transcribe', { samples, language }, [samples.buffer])
+    transcribeTimestamped: (samples, language) => call('transcribe', { samples, language }, [samples.buffer]),
+    detectLanguage: (samples) => call('detect', { samples }, [samples.buffer])
   };
 }
 

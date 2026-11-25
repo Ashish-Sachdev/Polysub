@@ -17,6 +17,8 @@ self.onmessage = async (event) => {
       result = { modelId: transcriber.modelId, modelSize: transcriber.modelSize, device: transcriber.device, adapterLabel: transcriber.adapterLabel };
     } else if (op === 'transcribe') {
       result = await transcriber.transcribeTimestamped(event.data.samples, event.data.language);
+    } else if (op === 'detect') {
+      result = await transcriber.detectLanguage(event.data.samples);
     } else if (op === 'load-translator') {
       const key = `${event.data.from}-${event.data.to}`;
       if (translatorKey !== key) {

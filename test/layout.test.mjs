@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickTarget, overlayPosition } from '../extension/content/layout.js';
+import { pickTarget, overlayPosition, avoidRect } from '../extension/content/layout.js';
 
 test('picks the largest visible video', () => {
   const rect = pickTarget([
@@ -42,4 +42,23 @@ test('clamps a video that extends below the viewport', () => {
 
 test('falls back to the viewport bottom', () => {
   assert.deepEqual(overlayPosition(null, { width: 1000, height: 800 }), { left: 500, bottom: 64, maxWidth: 900 });
+});
+
+test('stacks above native captions', () => {
+  assert.deepEqual(
+    avoidRect({ left: 500, bottom: 64, maxWidth: 900 }, { top: 600, height: 80 }, { width: 1000, height: 800 }),
+    { left: 500, bottom: 208, maxWidth: 900 }
+  );
+});
+
+test('keeps the position without native captions', () => {
+  const pos = { left: 500, bottom: 64, maxWidth: 900 };
+  assert.equal(avoidRect(pos, null, { width: 1000, height: 800 }), pos);
+});
+
+test('keeps a position already above native captions', () => {
+  assert.equal(
+    avoidRect({ left: 500, bottom: 300, maxWidth: 900 }, { top: 700, height: 40 }, { width: 1000, height: 800 }).bottom,
+    300
+  );
 });

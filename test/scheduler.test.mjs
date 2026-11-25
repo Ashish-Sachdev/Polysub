@@ -25,3 +25,11 @@ test('pass when due and nothing else', () => {
 test('idle', () => {
   assert.equal(nextJob({ words: 0, passDue: false, captions: 0, lastJob: null }), null);
 });
+
+test('detect runs before a pass', () => {
+  assert.equal(nextJob({ words: 0, detect: true, passDue: true, captions: 1, lastJob: 'pass' }), 'detect');
+});
+
+test('word lookup beats detect', () => {
+  assert.equal(nextJob({ words: 1, detect: true, passDue: true, captions: 0, lastJob: null }), 'word');
+});

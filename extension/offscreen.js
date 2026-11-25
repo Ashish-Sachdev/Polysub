@@ -3,7 +3,7 @@ import { Streamer, normWord } from './audio/streamer.js';
 import { keepAfterFlush } from './audio/buffer.js';
 import { nextJob } from './audio/scheduler.js';
 import { looksLikeHallucination } from './text.js';
-import { DEFAULT_SETTINGS, getLanguage } from './languages.js';
+import { AUTO_LANGUAGE, DEFAULT_SETTINGS, getLanguage, languageForCode, languageName } from './languages.js';
 import { createTranscriber, createTranslator } from './inference-client.js';
 
 const SAMPLE_RATE = 16000;
@@ -29,6 +29,9 @@ let lastAudioAt = 0;
 let noAudioWarned = false;
 const NO_AUDIO_MS = 10000;
 const AUDIBLE_RMS = 0.003;
+const DETECT_SPEECH_MS = 2500;
+let detectState = 'idle';
+let detectedCode = null;
 
 let classifier = null;
 let streamer = null;
@@ -77,9 +80,15 @@ function flushDue() {
   return trailingSilenceMs >= 800 && streamer && (streamer.line.words.length > 0 || streamer.tentative.length > 0);
 }
 
+// In auto mode, nothing is transcribed until the language is known; forcing the wrong one makes Whisper translate.
 function passDue() {
+  if (!activeLanguage) return false;
   if (!transcriber || buffer.length === 0) return false;
   return flushDue() || (samplesSincePass >= minStepSamples() && speechMsInBuffer() >= 300);
+}
+
+function detectDue() {
+  return detectState === 'pending' && Boolean(transcriber) && speechMsInBuffer() >= DETECT_SPEECH_MS;
 }
 
 function handleEvents(events) {
@@ -177,6 +186,40 @@ async function runPass(mySession) {
   }
 }
 
+async function runDetect(mySession) {
+  const tail = buffer.slice(-50);
+  const length = tail.reduce((s, e) => s + e.frame.length, 0);
+  const samples = new Float32Array(length);
+  let o = 0;
+  for (const e of tail) {
+    samples.set(e.frame, o);
+    o += e.frame.length;
+  }
+  const code = await transcriber.detectLanguage(samples);
+  if (mySession !== session) return;
+  detectState = 'done';
+  detectedCode = code;
+  const name = languageName(code ?? 'und');
+  if (activeSettings.audioLanguage === AUTO_LANGUAGE) {
+    const lang = languageForCode(code);
+    if (lang) {
+      activeLanguage = lang;
+      send({ type: 'status', state: 'language-detected', language: code, name });
+      if (activeSettings.showTranslation) {
+        getTranslator(lang.code, lang.translateTo).catch((error) => send({ type: 'status', state: 'translation-error', message: String(error?.message || error) }));
+      }
+    } else {
+      send({ type: 'status', state: 'language-unsupported', language: code, name });
+    }
+  } else if (code && code !== activeLanguage.code) {
+    send({ type: 'status', state: 'language-mismatch', expected: activeLanguage.code, expectedName: languageName(activeLanguage.code), language: code, name });
+  }
+  if (stats) {
+    stats.language = code;
+    sendStats();
+  }
+}
+
 async function runCaptionJob(mySession) {
   // Newest first: that is the line on screen; older ones drain when no pass is due.
   const job = captionJobs.pop();
@@ -212,7 +255,7 @@ async function loop(mySession) {
     while (mySession === session) {
       if (streamer) handleEvents(streamer.tick(performance.now(), passLatencyMs));
       if (trailingSilenceMs >= 2000 && buffer.length > 0 && speechMsInBuffer() < 300 && streamer && streamer.line.words.length === 0 && streamer.tentative.length === 0) buffer = [];
-      const job = nextJob({ words: wordJobs.length, passDue: passDue(), captions: captionJobs.length, lastJob });
+      const job = nextJob({ words: wordJobs.length, detect: detectDue(), passDue: passDue(), captions: captionJobs.length, lastJob });
       if (!job) {
         await new Promise((resolve) => {
           wake = resolve;
@@ -224,10 +267,12 @@ async function loop(mySession) {
       try {
         if (job === 'word') await runWordJob();
         else if (job === 'pass') await runPass(mySession);
+        else if (job === 'detect') await runDetect(mySession);
         else await runCaptionJob(mySession);
       } catch (error) {
         console.error('[LinguaLens] job failed', job, error);
-        send({ type: 'status', state: job === 'pass' ? 'chunk-error' : 'translation-error', message: String(error?.message || error) });
+        if (job === 'detect') detectState = 'done';
+        send({ type: 'status', state: job === 'pass' || job === 'detect' ? 'chunk-error' : 'translation-error', message: String(error?.message || error) });
       }
     }
   } finally {
@@ -250,9 +295,11 @@ async function start(streamId, rawSettings) {
   await stop();
 
   const settings = { ...DEFAULT_SETTINGS, ...(rawSettings ?? {}) };
-  const language = getLanguage(settings.audioLanguage);
+  const language = settings.audioLanguage === AUTO_LANGUAGE ? null : getLanguage(settings.audioLanguage);
   activeSettings = settings;
   activeLanguage = language;
+  detectState = 'pending';
+  detectedCode = null;
   lastAudioAt = performance.now();
   noAudioWarned = false;
   session += 1;
@@ -271,12 +318,12 @@ async function start(streamId, rawSettings) {
   passLatencyMs = 0;
   transcriber = null;
   captureStartEpochMs = Date.now();
-  stats = { device: null, adapter: '', model: settings.modelSize, passMs: null, bufferSec: null, lagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null };
+  stats = { device: null, adapter: '', model: settings.modelSize, language: null, passMs: null, bufferSec: null, lagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null };
   getTranscriber(settings.modelSize).then(async (loaded) => {
     transcriber = loaded;
     streamer = new Streamer(STREAM_THRESHOLDS[loaded.device] ?? STREAM_THRESHOLDS.wasm);
     stats.model = loaded.modelSize;
-    if (settings.showTranslation) {
+    if (language && settings.showTranslation) {
       try {
         await getTranslator(language.code, language.translateTo);
       } catch (error) {

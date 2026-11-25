@@ -1,4 +1,4 @@
-import { LANGUAGES, DEFAULT_SETTINGS } from './languages.js';
+import { LANGUAGES, DEFAULT_SETTINGS, languageName } from './languages.js';
 import { segmentsToSrt } from './srt.js';
 import { vocabToCsv, localDate } from './vocab.js';
 
@@ -52,6 +52,15 @@ function showStatusMessage(message) {
     case 'audio-resumed':
       setStatus('Listening');
       break;
+    case 'language-detected':
+      setStatus(`Listening · ${message.name} detected`);
+      break;
+    case 'language-unsupported':
+      setStatus(`Detected ${message.name}. LinguaLens supports English and French.`, true);
+      break;
+    case 'language-mismatch':
+      setStatus(`This sounds like ${message.name}, not ${message.expectedName}. Choose Auto-detect.`, true);
+      break;
     case 'error':
       setProgress(null);
       setStatus(`Error: ${message.message}`, true);
@@ -76,7 +85,9 @@ function renderStats(s) {
     return;
   }
   const device = s.device === 'webgpu' ? `WebGPU${s.adapter ? ` (${s.adapter})` : ''}` : s.device === 'wasm' ? 'WASM (CPU)' : 'loading';
-  const parts = [device, s.model];
+  const parts = [device];
+  if (s.language) parts.push(languageName(s.language));
+  parts.push(s.model);
   if (s.lagSec != null) parts.push(`~${s.lagSec} s behind`);
   if (s.gapSec > 0) parts.push(`lost ${s.gapSec} s audio`);
   if (s.passMs != null) parts.push(`pass ${s.passMs} ms`);
@@ -137,6 +148,11 @@ function today() {
 }
 
 async function init() {
+  document.getElementById('version').textContent = `v${chrome.runtime.getManifest().version}`;
+  const autoOption = document.createElement('option');
+  autoOption.value = 'auto';
+  autoOption.textContent = 'Auto-detect';
+  select.append(autoOption);
   for (const language of Object.values(LANGUAGES)) {
     const option = document.createElement('option');
     option.value = language.code;
