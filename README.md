@@ -37,10 +37,11 @@ Click any word to see its translation, then **Save** it. At the end of the sessi
 - **SRT export** of the session's transcript, with timestamps relative to when you pressed Start.
 - **Netflix-style overlay**: a semi-transparent pill over the largest video on the page, which follows resizes and goes fullscreen with the player. Up to two lines show at once, and each fades after 7 seconds. A Shadow DOM keeps page CSS from breaking it.
 - **Survives autoplay**: keeps running when a site like YouTube moves to the next video in the same page, and stops cleanly when you navigate to a different page or close the tab.
-- **Model choice**: Whisper tiny, base or small. Download progress shows in the popup and on the page.
-- **Stays near real time**: an energy VAD cuts audio at natural pauses, and if transcription falls behind, the oldest chunk is dropped rather than letting subtitles drift.
+- **Model choice**: *Auto* (base on WebGPU, tiny on CPU), or Whisper tiny, base or small. Download progress shows in the popup and on the page.
+- **Real-time streaming captions**: text follows continuous speech, so podcasts with no pauses work. Words lock in once Whisper is sure of them; the still-changing tail shows dimmed in italics.
+- **Live diagnostics** in the popup: device, model, how far behind the text is, and whether any audio was lost.
 - **You still hear the movie**: tab capture mutes the tab, so LinguaLens plays the audio back to you.
-- **Guards against Whisper's failure modes**: mostly-silent chunks are dropped (no phantom "Thanks for watching!"), output length is capped per chunk, and phrases repeated 3+ times in a row are collapsed. A "No audio detected" hint appears if the tab goes silent.
+- **Guards against Whisper's failure modes**: passes with no speech are skipped, output length is capped, and output that loops (a 3-word phrase three times), runs faster than 6 words per second, or is a known phantom phrase ("Thanks for watching!", "Merci d'avoir regardé") is rejected. A "No audio detected" hint appears if the tab goes silent.
 - **Extensible languages**: v1 ships English and French; adding a language is one entry in [`extension/languages.js`](extension/languages.js) plus a translation model id.
 
 ## Install (developer mode)
@@ -67,19 +68,19 @@ The first start downloads the models: whisper-base is about 80 MB on CPU (about 
 flowchart LR
   subgraph Tab["Video tab"]
     V["&lt;video&gt;"]
-    C["content.js<br/>Shadow DOM overlay<br/>click-to-save words"]
+    C["content.js<br/>Shadow DOM overlay<br/>live line · click-to-save"]
   end
   subgraph Ext["Extension"]
-    P["popup<br/>settings · Start/Stop · exports"]
+    P["popup<br/>settings · Start/Stop<br/>exports · diagnostics"]
     B["background.js<br/>service worker<br/>routing · transcript store"]
     subgraph O["offscreen document"]
       A1["AudioContext<br/>playback → speakers"]
-      A2["AudioContext 16 kHz<br/>AudioWorklet frames"]
-      VAD["energy VAD<br/>chunker"]
-      Q["drop-oldest queue"]
-      W["Whisper<br/>transformers.js"]
-      T["OPUS-MT<br/>translation"]
+      A2["AudioWorklet 16 kHz<br/>stamped 100 ms frames"]
+      CL["speech/pause<br/>classifier"]
+      BUF["rolling buffer"]
+      S["scheduler +<br/>Streamer (LocalAgreement-2)"]
     end
+    IW["inference worker<br/>Whisper · OPUS-MT<br/>(transformers.js)"]
   end
   HF[("Hugging Face<br/>model weights<br/>(first run only)")]
 
@@ -87,29 +88,28 @@ flowchart LR
   B -- "start + settings" --> O
   V -. "tab audio" .-> A1
   V -. "tab audio" .-> A2
-  A2 --> VAD --> Q --> W --> T
-  W -- "caption" --> B
-  T -- "caption-translation" --> B
+  A2 --> CL --> BUF --> S
+  S <-- "transcribe / translate" --> IW
+  S -- "live · caption · translation" --> B
   B -- "chrome.tabs.sendMessage" --> C
   C -- "translate-word" --> B
-  B -- "translate-word" --> O
-  HF -. "cached" .-> W
-  HF -. "cached" .-> T
+  B -- "translate-word" --> S
+  HF -. "cached" .-> IW
 ```
 
 1. **Popup.** On **Start**, the popup calls `chrome.tabCapture.getMediaStreamId()` (it needs the click's user gesture) and hands the id to the background service worker.
 2. **Background.** It creates an [offscreen document](https://developer.chrome.com/docs/extensions/reference/api/offscreen) (`USER_MEDIA`, `AUDIO_PLAYBACK`), forwards the stream id and settings, and relays every caption to the right tab. Offscreen documents can't use `chrome.tabs`. Every message carries a `target` field, so each context handles only its own.
-3. **Offscreen capture.** `getUserMedia({chromeMediaSource: 'tab'})` opens the stream. One `AudioContext` plays it back to the speakers; a second at 16 kHz feeds an `AudioWorklet` that posts 100 ms mono frames.
-4. **Chunking.** An energy VAD with an adaptive noise floor and 200 ms of pre-roll emits a chunk after ≥400 ms of silence following ≥1.5 s of speech, or when the buffer reaches 10 s. Mostly-silent chunks are dropped, which is what keeps Whisper from hallucinating *"Thanks for watching!"* over music.
-5. **Transcription.** Chunks go through a serial queue. If more than two are waiting, the oldest is dropped so subtitles stay near real time. Whisper runs on WebGPU (`encoder fp32`, `decoder q4`) and falls back to WASM (`q8`).
-6. **Translation.** The caption is shown right away; its translation arrives a moment later as a follow-up message, so you never wait twice.
-7. **Exports.** The background keeps the transcript in `chrome.storage.session` (it survives Stop, unlike the offscreen document). Saved words live in `chrome.storage.local`.
+3. **Offscreen capture.** `getUserMedia({chromeMediaSource: 'tab'})` opens the stream. One `AudioContext` plays it back to the speakers; a second at 16 kHz feeds an `AudioWorklet` that posts 100 ms mono frames, each stamped with its absolute sample position.
+4. **Streaming.** Frames go into a rolling buffer. As soon as the previous pass finishes and at least 1 s of new audio has arrived (0.5 s on WebGPU), Whisper re-transcribes the whole buffer. A word is committed once two consecutive passes agree on it (LocalAgreement-2). Committed words stay put; the newest, still-changing words show dimmed. A line closes on a sentence end, at 84 characters, after about 2 s without new words, or at a pause, and becomes a final caption. The buffer is trimmed behind committed text (at 6/10/14 s on CPU, 10/15/20 s on WebGPU), so passes stay short.
+5. **Inference worker.** Whisper and OPUS-MT run in a dedicated module Worker. On CPU a pass blocks its thread for 2–4 s; when that thread was the offscreen page, audio frames for that window were lost (only 89 of 224 arrived in a 22 s test). With the worker, 224–225 of 225 arrive. One scheduler orders every inference: word lookups first, then Whisper passes, then at most one caption translation between passes. Whisper uses WebGPU (`encoder fp32`, `decoder q4`) when a hardware adapter exists and falls back to WASM (`q8`).
+6. **Translation.** Closed lines are translated and the translation arrives as a follow-up message, so the original never waits for it. Repeat word lookups are cached.
+7. **Exports.** The background keeps the transcript in `chrome.storage.session` (it survives Stop, unlike the offscreen document). Saved words live in `chrome.storage.local`. SRT times are seconds since you pressed Start.
 
 ## Benchmarks
 
-`npm run bench` feeds 10 short clips (5 English from LibriSpeech, 5 French from Multilingual LibriSpeech) through the same VAD chunker and bundled transformers.js the extension uses, and records per-chunk latency, real-time factor and word error rate. Raw results are in [`bench/results/`](bench/results/).
+`npm run bench` feeds 10 short clips (5 English from LibriSpeech, 5 French from Multilingual LibriSpeech) through a pause-based chunker and the bundled transformers.js the extension uses, and records per-chunk latency, real-time factor and word error rate. Raw results are in [`bench/results/`](bench/results/).
 
-Measured on a 4-vCPU cloud Linux box with **no GPU** (headless Chromium, single-threaded WASM):
+**Per-pass model cost.** The bench decodes the WAV files directly (no tab capture) and transcribes fixed 2–10 s chunks, so it measures how fast each model is. Measured on a 4-vCPU cloud Linux box with **no GPU** (headless Chromium, single-threaded WASM):
 
 | Model | Device | Language | Mean latency / chunk | p90 latency | RTF | WER |
 |---|---|---|---|---|---|---|
@@ -122,9 +122,20 @@ _webgpu skipped: no hardware WebGPU adapter (none, or software fallback only)._
 
 Clips: 5 EN (LibriSpeech) + 5 FR (Multilingual LibriSpeech), 6–14 s each, chunked by the extension's VAD. Browser: chromium 158.0.8127.36 (headless). Run on 2026-11-25.
 
+**Live streaming, end to end.** `npm run test:e2e:stream` plays 22.4 s of continuous English speech in a tab and captures it for real (same box, CPU only, whisper-tiny):
+
+| Metric | Measured |
+|---|---|
+| First text on screen | ≤ 6 s after speech starts |
+| Pass time (text runs ~1 pass behind) | 3.3–3.7 s |
+| Audio frames delivered | 224–225 of 225 |
+| Longest run of missing words | 0–1 |
+| WER, committed captions | 0.26–0.37 |
+
 **Which model should I pick?**
-- **No WebGPU (CPU only): use `tiny`.** It runs at ~0.6× real time, so it keeps up even with non-stop dialogue.
-- **WebGPU available: use `base`** (the default). On CPU alone, `base` takes ~1.2× real time, so in long stretches of continuous speech LinguaLens drops the occasional chunk to stay in sync. WebGPU removes that bottleneck; run the bench on your machine to see by how much.
+- **Leave it on Auto.** It picks `base` on WebGPU and `tiny` on CPU.
+- **CPU only:** `tiny` keeps text about 3–5 s behind the speaker. `base` on CPU runs about 10 s behind, so the popup warns you.
+- **WebGPU:** `base` is expected to run well under a second per pass. That's unmeasured here (no GPU); run the bench on your machine to see.
 
 How to read it:
 - **Latency / chunk** is the time from a chunk being cut to its text being ready. Chunks are 2–10 s of speech, so RTF (latency ÷ audio length) below 1.0 means it keeps up with real time.
@@ -141,9 +152,10 @@ How to read it:
 
 ```bash
 npx playwright install chromium   # once, before the e2e tests or the bench
-npm test                     # unit tests: VAD chunker, queue, SRT, CSV, WER, layout, tokenizer, manifest
+npm test                     # unit tests: streamer, scheduler, classifier, buffer, SRT, CSV, WER, layout, tokenizer, manifest
 npm run test:e2e             # headless Chromium: real tab capture, playback, start/stop/restart, tab close
 npm run test:e2e:transcribe  # headless Chromium: plays EN + FR speech in a tab → captions, translation, click-to-save, SRT/CSV export
+npm run test:e2e:stream      # headless Chromium: 22 s of non-stop speech → text while it's spoken, no lost audio or words, fast word lookups
 ```
 
 The end-to-end tests load the unpacked extension in Chromium and drive real `chrome.tabCapture` (the `--allowlisted-extension-id` switch stands in for the toolbar click), so they exercise the same code path as a user pressing Start.
@@ -151,8 +163,9 @@ The end-to-end tests load the unpacked extension in Chromium and drive real `chr
 ## Known limitations
 
 - **CPU speed.** Without WebGPU, Whisper runs single-threaded WASM (see the benchmark: use `tiny` on CPU). Multi-threaded WASM needs cross-origin isolation (COOP/COEP), and with that enabled Chrome refuses `getUserMedia` for tab capture in the offscreen document. Use `tiny` on slower machines.
-- **Latency is chunk-based.** A subtitle appears after the speaker pauses (or after 10 s of non-stop speech), not word by word.
-- **Music and noisy scenes.** The energy VAD can't tell singing or loud effects from dialogue; a model-based VAD (Silero) is on the roadmap.
+- **Lag on CPU.** Text runs about one Whisper pass behind the speaker: about 3–5 s with `tiny` on CPU. WebGPU should bring this under a second (unmeasured here).
+- **SRT times are relative to when you pressed Start.** Pausing or seeking the video shifts them; mapping captions to video time is on the roadmap.
+- **Music and noisy scenes.** The speech/pause classifier is energy-based, so it can't tell singing from dialogue. The hallucination filter catches the worst output; a model-based VAD (Silero) is on the roadmap.
 - **Native video fullscreen.** When a site fullscreens the `<video>` element itself (instead of its player container), the browser renders nothing on top of it, so subtitles hide until you exit fullscreen.
 - **DRM.** Tab capture works on most players, but some DRM-protected streams deliver silent audio to capture APIs.
 - **Restricted pages.** Chrome doesn't allow capturing `chrome://` pages or the Chrome Web Store.
@@ -165,7 +178,8 @@ The end-to-end tests load the unpacked extension in Chromium and drive real `chr
 - **Speaker-aware subtitles**: color lines by speaker using lightweight on-device diarization.
 - **Pronunciation score**: repeat a saved sentence into the mic and get a score from comparing your Whisper transcript and timing with the original.
 - **Silero VAD** to replace the energy VAD for music-heavy scenes.
-- **Streaming partial results** for lower perceived latency.
+- **Video-time subtitles**: map captions to `video.currentTime` so SRT export survives pause and seek, and reset the stream on seek.
+- **A CPU streaming engine** (Vosk/Kaldi WASM, French model about 40 MB) for machines without WebGPU: partial text in about 200 ms, at lower accuracy.
 
 ## Project layout
 
@@ -174,9 +188,10 @@ extension/          the unpacked extension (load this folder)
   manifest.json
   popup.*           settings, Start/Stop, exports
   background.js     service worker: routing, transcript store
-  offscreen.*       capture, playback, VAD queue, model orchestration
+  offscreen.*       capture, playback, rolling buffer, scheduler loop
   worklet.js        AudioWorklet: 16 kHz mono frames
-  transcriber.js    Whisper pipeline (WebGPU → WASM fallback)
+  inference-*.js    worker that runs Whisper and OPUS-MT off the audio thread, and its RPC client
+  transcriber.js    Whisper pipeline (WebGPU → WASM fallback, warm-up, segment timestamps)
   translator.js     OPUS-MT pipeline
   ml-env.js         transformers.js environment (local wasm paths, browser cache)
   models.js         model ids, backend config, output-length cap
@@ -185,7 +200,7 @@ extension/          the unpacked extension (load this folder)
   srt.js, vocab.js  SRT and Anki CSV export
   content.js        loader; content/ holds the overlay module, layout and tokenizer
   content.css       overlay styles (inside the Shadow DOM)
-  audio/            levels, VAD chunker, drop-oldest queue (pure, unit-tested)
+  audio/            streamer (LocalAgreement-2), scheduler, classifier, buffer, levels (pure, unit-tested)
   icons/
   lib/              transformers.js + ONNX runtime (copied by npm install)
 bench/              latency + WER benchmark, clips, results

@@ -17,7 +17,8 @@
 > Some things I learned building it:
 > • Chrome's tab capture **mutes the tab.** You have to route the audio back to the speakers yourself, or the user watches a silent movie.
 > • Whisper hallucinates on silence. Feed it two seconds of background music and it confidently writes "Thanks for watching!" A simple energy VAD that drops mostly-silent chunks fixed most of it.
-> • Real time beats complete. When transcription falls behind, I drop the oldest chunk instead of queuing; subtitles that are 30 seconds late are worse than a missing line.
+> • Live captions can't wait for pauses. Podcasts have none, so LinguaLens re-transcribes a rolling buffer every second and commits a word only once two passes agree on it.
+> • My first CPU build silently lost 60% of the audio: running Whisper on the same thread that received audio frames dropped every frame while it worked. Moving inference into a Worker took delivery from 89/224 frames to 224/225.
 > • Manifest V3 forbids remote code, so the whole ML runtime (transformers.js + ONNX Runtime WASM) ships inside the extension.
 >
 > Numbers from my benchmark (10 LibriSpeech / Multilingual LibriSpeech clips, CPU only, no GPU):
