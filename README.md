@@ -11,7 +11,7 @@ Built for learning French from movies on sites that have no subtitles.</p>
 
 **No API keys. No server. No audio ever leaves your browser.**
 
-Speech recognition (OpenAI Whisper) and translation (MarianMT / OPUS-MT) run locally through [transformers.js](https://github.com/huggingface/transformers.js) and ONNX Runtime Web, on your GPU via WebGPU when it's available, otherwise on your CPU via WebAssembly. The extension makes exactly one kind of network request: downloading the model weights from Hugging Face the first time you use a model. After that they are served from the browser cache, and LinguaLens works offline.
+Speech recognition (OpenAI Whisper) and translation (MarianMT / OPUS-MT) run locally through [transformers.js](https://github.com/huggingface/transformers.js) and ONNX Runtime Web. Whisper uses your GPU via WebGPU when it's available and your CPU via WebAssembly otherwise; translation always runs on WebAssembly. The extension makes exactly one kind of network request: downloading the model weights from Hugging Face the first time you use a model. After that they are served from the browser cache, and LinguaLens works offline.
 
 ## What it does
 
@@ -35,7 +35,8 @@ Click any word to see its translation, then **Save** it. At the end of the sessi
 - **Click-to-translate words** with a one-click **Save** that keeps the full sentence as context. The subtitles freeze while the word card is open, so the line you are studying doesn't scroll away.
 - **Anki-ready vocab export** (`word, translation, sentence, date`, with Anki's `#columns` header so it imports with no setup).
 - **SRT export** of the session's transcript, with timestamps relative to when you pressed Start.
-- **Netflix-style overlay**: a semi-transparent pill over the largest video on the page, which follows resizes and goes fullscreen with the player. The last two lines stay on screen, and a Shadow DOM keeps page CSS from breaking it.
+- **Netflix-style overlay**: a semi-transparent pill over the largest video on the page, which follows resizes and goes fullscreen with the player. Up to two lines show at once, and each fades after 7 seconds. A Shadow DOM keeps page CSS from breaking it.
+- **Survives autoplay**: keeps running when a site like YouTube moves to the next video in the same page, and stops cleanly when you navigate to a different page or close the tab.
 - **Model choice**: Whisper tiny, base or small. Download progress shows in the popup and on the page.
 - **Stays near real time**: an energy VAD cuts audio at natural pauses, and if transcription falls behind, the oldest chunk is dropped rather than letting subtitles drift.
 - **You still hear the movie**: tab capture mutes the tab, so LinguaLens plays the audio back to you.
@@ -56,7 +57,7 @@ npm install        # also copies transformers.js + the ONNX runtime into extensi
 2. Click **Load unpacked** and select the `extension/` folder.
 3. Open a tab with a video, click the LinguaLens icon, pick **Audio language**, and press **Start**.
 
-The first start downloads the models (whisper-base about 80 MB, the translation model about 110 MB). Later starts load them from the browser cache.
+The first start downloads the models: whisper-base is about 80 MB on CPU (about 200 MB for the WebGPU variant), and the translation model is about 110 MB. Later starts load them from the browser cache.
 
 **Brave:** works the same way. Shields don't apply to the extension's own pages. Check `brave://gpu` for "WebGPU: Hardware accelerated"; if it isn't, pick `tiny` in the popup.
 
@@ -91,6 +92,7 @@ flowchart LR
   T -- "caption-translation" --> B
   B -- "chrome.tabs.sendMessage" --> C
   C -- "translate-word" --> B
+  B -- "translate-word" --> O
   HF -. "cached" .-> W
   HF -. "cached" .-> T
 ```
@@ -127,7 +129,7 @@ Clips: 5 EN (LibriSpeech) + 5 FR (Multilingual LibriSpeech), 6–14 s each, chun
 How to read it:
 - **Latency / chunk** is the time from a chunk being cut to its text being ready. Chunks are 2–10 s of speech, so RTF (latency ÷ audio length) below 1.0 means it keeps up with real time.
 - **WER** is corpus-level word error rate after lowercasing and stripping punctuation. The French clips are 19th-century literature read aloud (archaic words and names), which is harder than movie dialogue.
-- **WebGPU** numbers need a real GPU. To fill in that row on your laptop:
+- **WebGPU** numbers need a real GPU, so the WebGPU path is implemented and tested for fallback but not yet benchmarked. To fill in that row on your laptop:
 
   ```bash
   npm run bench -- --channel=chrome --headed
@@ -136,6 +138,7 @@ How to read it:
 ## Tests
 
 ```bash
+npx playwright install chromium   # once, before the e2e tests or the bench
 npm test                     # unit tests: VAD chunker, queue, SRT, CSV, WER, layout, tokenizer, manifest
 npm run test:e2e             # headless Chromium: real tab capture, playback, start/stop/restart, tab close
 npm run test:e2e:transcribe  # headless Chromium: plays EN + FR speech in a tab → captions, translation, click-to-save, SRT/CSV export
@@ -169,10 +172,19 @@ extension/          the unpacked extension (load this folder)
   manifest.json
   popup.*           settings, Start/Stop, exports
   background.js     service worker: routing, transcript store
-  offscreen.*       capture, playback, VAD, Whisper, translation
+  offscreen.*       capture, playback, VAD queue, model orchestration
   worklet.js        AudioWorklet: 16 kHz mono frames
-  content.js        loader; content/ holds the overlay module
+  transcriber.js    Whisper pipeline (WebGPU → WASM fallback)
+  translator.js     OPUS-MT pipeline
+  ml-env.js         transformers.js environment (local wasm paths, browser cache)
+  models.js         model ids, backend config, output-length cap
+  languages.js      language config (add a language here)
+  text.js           transcript cleanup (hallucination and repeat guards)
+  srt.js, vocab.js  SRT and Anki CSV export
+  content.js        loader; content/ holds the overlay module, layout and tokenizer
+  content.css       overlay styles (inside the Shadow DOM)
   audio/            levels, VAD chunker, drop-oldest queue (pure, unit-tested)
+  icons/
   lib/              transformers.js + ONNX runtime (copied by npm install)
 bench/              latency + WER benchmark, clips, results
 test/               unit tests, e2e tests, fixtures

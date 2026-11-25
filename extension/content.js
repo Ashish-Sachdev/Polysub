@@ -1,6 +1,7 @@
 (() => {
   if (window.__lingualensLoaded) return;
   window.__lingualensLoaded = true;
+  const documentId = crypto.randomUUID();
 
   const pending = [];
   let handle = null;
@@ -9,7 +10,7 @@
     if (message?.target !== 'content') return false;
 
     if (message.type === 'ping') {
-      sendResponse({ ok: true });
+      sendResponse({ ok: true, documentId });
       return false;
     }
 

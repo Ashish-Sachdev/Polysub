@@ -59,9 +59,20 @@ async function translateWord(word) {
 
 async function ensureContentScript(tabId) {
   try {
-    await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' });
+    const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' });
+    if (response?.documentId) return response.documentId;
+  } catch {}
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+  const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' });
+  return response.documentId;
+}
+
+async function pingDocument(tabId) {
+  try {
+    const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' });
+    return response?.documentId ?? null;
   } catch {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    return null;
   }
 }
 
@@ -71,11 +82,11 @@ async function startCapture({ tabId, streamId, settings }) {
   if (current) await stopCapture();
 
   await ensureOffscreen();
-  await ensureContentScript(tabId);
+  const documentId = await ensureContentScript(tabId);
   await sendToTab(tabId, { target: 'content', type: 'config', settings });
   await updateTranscript(() => []);
   await chrome.storage.session.remove('lastStatus');
-  await chrome.storage.session.set({ capture: { tabId, settings } });
+  await chrome.storage.session.set({ capture: { tabId, settings, documentId } });
 
   const response = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', streamId, settings });
   if (!response?.ok) {
@@ -153,10 +164,12 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (current?.tabId === tabId) await stopCapture();
 });
 
+// pushState (e.g. YouTube's next video) also fires 'loading'/'complete'; only a new document means a real navigation.
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
-  if (changeInfo.status !== 'loading') return;
+  if (changeInfo.status !== 'complete') return;
   const current = await getState();
-  if (current?.tabId === tabId) await stopCapture();
+  if (current?.tabId !== tabId) return;
+  if ((await pingDocument(tabId)) !== current.documentId) await stopCapture();
 });
 
 // Exposed for the end-to-end test, which drives capture from the service worker.

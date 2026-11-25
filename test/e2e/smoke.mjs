@@ -42,6 +42,12 @@ async function main() {
       await waitForLevel(page);
       console.log('PASS levels flow after restart');
 
+      await page.evaluate(() => history.pushState({}, '', location.pathname + '?v=next'));
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      check((await worker.evaluate(async () => self.lingualens.getState())) !== null, 'capture survives in-page (pushState) navigation');
+      await waitForLevel(page);
+      console.log('PASS levels still flow after pushState');
+
       await page.close();
       let state = await worker.evaluate(async () => self.lingualens.getState());
       const deadline = Date.now() + 5000;
@@ -51,6 +57,22 @@ async function main() {
       }
       check(state === null, 'capture state cleared when tab closes');
       check((await offscreenCount(worker)) === 0, 'offscreen document closed when tab closes');
+
+      const page2 = await context.newPage();
+      await page2.goto(pageUrl);
+      await page2.evaluate(() => document.querySelector('audio').play());
+      const settings = { audioLanguage: 'fr', modelSize: 'tiny', debug: true, showTranslation: false };
+      const third = await startOnPage(worker, pageUrl, settings);
+      check(third.ok === true, 'start on a new tab');
+
+      await page2.goto(pageUrl.replace('tone.html', 'speech.html'));
+      state = await worker.evaluate(async () => self.lingualens.getState());
+      const navDeadline = Date.now() + 5000;
+      while (state !== null && Date.now() < navDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        state = await worker.evaluate(async () => self.lingualens.getState());
+      }
+      check(state === null, 'capture stops on a real navigation');
 
       console.log('E2E OK');
     } finally {

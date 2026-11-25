@@ -109,14 +109,17 @@ async function start(streamId, rawSettings) {
   queue = new DropOldestQueue((chunk) => transcribeChunk(chunk, language, settings, chunkSession), {
     maxPending: 2,
     onDrop: (chunk) => console.warn(`[LinguaLens] dropped chunk at ${(chunk.startSample / SAMPLE_RATE).toFixed(1)} s to stay real time`),
-    onError: (error) => send({ type: 'status', state: 'error', message: String(error?.message || error) })
+    onError: (error) => {
+      console.error('[LinguaLens] chunk failed', error);
+      send({ type: 'status', state: 'chunk-error', message: String(error?.message || error) });
+    }
   });
-  getTranscriber(settings.modelSize)
-    .then(() => {
-      if (settings.showTranslation) return getTranslator(language.code, language.translateTo);
-      return null;
-    })
-    .catch((error) => send({ type: 'status', state: 'error', message: `Model load failed: ${String(error?.message || error)}` }));
+  getTranscriber(settings.modelSize).then(
+    () => {
+      if (settings.showTranslation) getTranslator(language.code, language.translateTo).catch((error) => send({ type: 'status', state: 'translation-error', message: String(error?.message || error) }));
+    },
+    (error) => send({ type: 'status', state: 'error', message: `Model load failed: ${String(error?.message || error)}` })
+  );
 
   stream = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
@@ -140,7 +143,7 @@ async function start(streamId, rawSettings) {
   captureNode.port.onmessage = (event) => {
     const frame = event.data;
     const rms = computeRms(frame);
-    send({ type: 'levels', rms });
+    if (activeSettings?.debug) send({ type: 'levels', rms });
     const now = performance.now();
     if (rms >= AUDIBLE_RMS) {
       lastAudioAt = now;

@@ -274,6 +274,8 @@ export function createOverlay() {
         showStatus(`LinguaLens: ${message.message}`);
       } else if (message.state === 'translation-error') {
         console.warn('[LinguaLens] translation failed', message.message);
+      } else if (message.state === 'chunk-error') {
+        console.warn('[LinguaLens] a chunk failed to transcribe', message.message);
       } else if (message.state === 'no-audio') {
         showStatus('No audio detected. Is the video playing?');
       } else if (message.state === 'audio-resumed') {
