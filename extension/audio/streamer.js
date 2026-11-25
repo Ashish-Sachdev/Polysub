@@ -61,6 +61,7 @@ export class Streamer {
     this.nextId = 0;
     this.tentative = [];
     this.lastLive = null;
+    this.lastCommittedEnd = null;
     this.overlap = [];
   }
 
@@ -90,6 +91,7 @@ export class Streamer {
       }
       this.line.words.push(word);
       this.line.lastCommitAt = nowMs;
+      this.lastCommittedEnd = word.end;
       if (/[.?!…]$/.test(word.text) && this.line.words.length >= this.options.minLineWords) {
         this.closeLine(events);
       }
@@ -101,7 +103,8 @@ export class Streamer {
       type: 'live',
       lineId: this.line.id,
       committedText: this.lineText(this.line.words),
-      tentative: this.lineText(this.tentative)
+      tentative: this.lineText(this.tentative),
+      committedEndSec: this.lastCommittedEnd
     };
     if (
       this.lastLive &&

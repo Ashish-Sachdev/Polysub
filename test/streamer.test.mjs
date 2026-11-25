@@ -7,6 +7,12 @@ const pass = (s, text, nowMs, extra = {}) =>
   s.update({ chunks: [seg(text)], bufferStartSec: 0, bufferSec: 5, nowMs, ...extra });
 const captions = (events) => events.filter((e) => e.type === 'caption');
 const lastLive = (events) => events.filter((e) => e.type === 'live').at(-1);
+const liveText = (e) => ({
+  type: e.type,
+  lineId: e.lineId,
+  committedText: e.committedText,
+  tentative: e.tentative
+});
 
 test('normWord folds case, punctuation and curly apostrophes', () => {
   assert.equal(normWord('Bonjour,'), 'bonjour');
@@ -24,7 +30,7 @@ test('first pass is all tentative', () => {
   const s = new Streamer();
   const r = pass(s, 'Bonjour le monde', 0);
   assert.equal(r.trimToSec, null);
-  assert.deepEqual(lastLive(r.events), {
+  assert.deepEqual(liveText(lastLive(r.events)), {
     type: 'live',
     lineId: 0,
     committedText: '',
@@ -71,7 +77,7 @@ test('sentence end closes a line', () => {
   assert.equal(caps.length, 1);
   assert.equal(caps[0].text, 'Il fait beau.');
   assert.equal(caps[0].id, 0);
-  assert.deepEqual(lastLive(second.events), {
+  assert.deepEqual(liveText(lastLive(second.events)), {
     type: 'live',
     lineId: 1,
     committedText: 'Nous sortons',
@@ -140,7 +146,7 @@ test('flush commits everything and closes the line', () => {
   const caps = captions(r.events);
   assert.equal(caps.length, 1);
   assert.equal(caps[0].text, 'le chat dort bien');
-  assert.deepEqual(lastLive(r.events), {
+  assert.deepEqual(liveText(lastLive(r.events)), {
     type: 'live',
     lineId: 1,
     committedText: '',
@@ -166,6 +172,14 @@ test('caption times are absolute and proportional within a segment', () => {
   assert.equal(caps.length, 1);
   assert.equal(caps[0].start, 12);
   assert.equal(caps[0].end, 14);
+});
+
+test('live events report when committed text ends', () => {
+  const s = new Streamer();
+  const chunks = [seg('un deux trois quatre', 0, null)];
+  s.update({ chunks, bufferStartSec: 10, bufferSec: 4, nowMs: 0 });
+  const r = s.update({ chunks, bufferStartSec: 10, bufferSec: 4, nowMs: 1000 });
+  assert.equal(lastLive(r.events).committedEndSec, 14);
 });
 
 test('trims at the last fully committed segment and does not duplicate words', () => {

@@ -138,6 +138,15 @@ async function main() {
     const ended = playClip(page);
     await ended;
     const playEnd = await page.evaluate(() => Date.now());
+    let maxBlocks = 0;
+    for (let i = 0; i < 15; i += 1) {
+      const blocks = await page.evaluate(
+        () => document.getElementById('lingualens-root')?.shadowRoot?.querySelectorAll('.ll-caption').length ?? 0
+      );
+      maxBlocks = Math.max(maxBlocks, blocks);
+      await sleep(200);
+    }
+    check(maxBlocks <= 1, `one subtitle block at a time (max ${maxBlocks})`);
     await sleep(8000);
 
     const { live, captions, stats, levels } = await readCollectors(worker);

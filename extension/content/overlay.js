@@ -19,7 +19,7 @@ export function createOverlay() {
   let repositionTimer = null;
   let statusTimer = null;
   const CAPTION_TTL_MS = 7000;
-  const MAX_CAPTIONS = 2;
+  const MAX_CAPTIONS = 1;
 
   function collectCandidates() {
     return [...document.querySelectorAll('video')]
@@ -201,8 +201,7 @@ export function createOverlay() {
       original.append(t);
     }
     liveEl.append(original);
-    while (captionsEl.children.length > MAX_CAPTIONS + 1) captionsEl.firstElementChild.remove();
-    [...captionsEl.children].forEach((el) => el.classList.toggle('ll-old', el !== liveEl));
+    while (captionsEl.children.length > 1) captionsEl.firstElementChild.remove();
   }
 
   function addCaption(message) {
@@ -238,8 +237,7 @@ export function createOverlay() {
     translation.textContent = message.translation ?? '';
     caption.append(original, translation);
     captionsEl.append(caption);
-    while (captionsEl.children.length > MAX_CAPTIONS) captionsEl.firstElementChild.remove();
-    [...captionsEl.children].forEach((el, index, all) => el.classList.toggle('ll-old', index < all.length - 1));
+    while (captionsEl.children.length > 1) captionsEl.firstElementChild.remove();
     // Keep the last line up until new words arrive, so text never blinks out between passes.
     const expire = () => {
       if (pausedQueue || (caption === captionsEl?.lastElementChild && !liveEl)) {

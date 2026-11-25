@@ -96,7 +96,16 @@ function detectDue() {
 function handleEvents(events) {
   for (const e of events) {
     if (e.type === 'live') {
-      send({ type: 'live', lineId: e.lineId, committedText: e.committedText, tentative: e.tentative });
+      if (e.committedEndSec != null && stats) {
+        stats.lockedLagSec = Number((totalSamples / SAMPLE_RATE - e.committedEndSec).toFixed(1));
+      }
+      send({
+        type: 'live',
+        lineId: e.lineId,
+        committedText: e.committedText,
+        tentative: e.tentative,
+        committedEndSec: e.committedEndSec
+      });
     } else if (e.type === 'caption') {
       send({
         type: 'caption',
@@ -326,7 +335,7 @@ async function start(streamId, rawSettings) {
   passLatencyMs = 0;
   transcriber = null;
   captureStartEpochMs = Date.now();
-  stats = { device: null, adapter: '', model: settings.modelSize, language: null, passMs: null, bufferSec: null, lagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null };
+  stats = { device: null, adapter: '', model: settings.modelSize, language: null, passMs: null, bufferSec: null, lagSec: null, lockedLagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null };
   getTranscriber(settings.modelSize).then(async (loaded) => {
     transcriber = loaded;
     streamer = new Streamer(STREAM_THRESHOLDS[loaded.device] ?? STREAM_THRESHOLDS.wasm);
