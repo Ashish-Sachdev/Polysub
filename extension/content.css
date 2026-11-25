@@ -1,0 +1,4 @@
+.debug-panel { position: fixed; top: 12px; right: 12px; z-index: 2147483647; min-width: 170px; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.78); color: #fff; font: 12px/1.4 system-ui, sans-serif; pointer-events: none; }
+.status, .level { display: block; }
+.bar { height: 6px; margin-top: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.2); overflow: hidden; }
+.bar-fill { height: 100%; width: 0; background: #4ade80; transition: width 80ms linear; }

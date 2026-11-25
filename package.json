@@ -1,0 +1,11 @@
+{
+  "name": "lingualens",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "On-device live subtitles for any tab's audio, for language learners.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:e2e": "node test/e2e/smoke.mjs"
+  }
+}

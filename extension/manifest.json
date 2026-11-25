@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "LinguaLens",
+  "version": "0.1.0",
+  "description": "Live, on-device subtitles for any tab's audio. Built for learning French from movies.",
+  "permissions": ["tabCapture", "offscreen", "activeTab", "storage", "scripting"],
+  "host_permissions": [
+    "https://huggingface.co/*",
+    "https://cas-bridge.xethub.hf.co/*",
+    "https://cdn-lfs.hf.co/*",
+    "https://cdn-lfs-us-1.hf.co/*"
+  ],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "LinguaLens" },
+  "content_scripts": [
+    { "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_idle" }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["content.css"], "matches": ["<all_urls>"] }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}
