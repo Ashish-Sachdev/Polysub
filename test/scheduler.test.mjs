@@ -1,35 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextJob } from '../extension/audio/scheduler.js';
-
-test('word beats a pass', () => {
-  assert.equal(nextJob({ words: 1, passDue: true, captions: 1, lastJob: 'pass' }), 'word');
-});
-
-test('after a pass, one caption', () => {
-  assert.equal(nextJob({ words: 0, passDue: true, captions: 2, lastJob: 'pass' }), 'caption');
-});
-
-test('never caption after caption while a pass is due', () => {
-  assert.equal(nextJob({ words: 0, passDue: true, captions: 2, lastJob: 'caption' }), 'pass');
-});
-
-test('captions drain when no pass is due', () => {
-  assert.equal(nextJob({ words: 0, passDue: false, captions: 2, lastJob: 'caption' }), 'caption');
-});
-
-test('pass when due and nothing else', () => {
-  assert.equal(nextJob({ words: 0, passDue: true, captions: 0, lastJob: 'word' }), 'pass');
-});
-
-test('idle', () => {
-  assert.equal(nextJob({ words: 0, passDue: false, captions: 0, lastJob: null }), null);
-});
+import { nextWhisperJob, nextTranslateJob } from '../extension/audio/scheduler.js';
 
 test('detect runs before a pass', () => {
-  assert.equal(nextJob({ words: 0, detect: true, passDue: true, captions: 1, lastJob: 'pass' }), 'detect');
+  assert.equal(nextWhisperJob({ detect: true, passDue: true }), 'detect');
 });
 
-test('word lookup beats detect', () => {
-  assert.equal(nextJob({ words: 1, detect: true, passDue: true, captions: 0, lastJob: null }), 'word');
+test('pass when due', () => {
+  assert.equal(nextWhisperJob({ detect: false, passDue: true }), 'pass');
+});
+
+test('whisper idle', () => {
+  assert.equal(nextWhisperJob({ detect: false, passDue: false }), null);
+});
+
+test('word lookup before captions', () => {
+  assert.equal(nextTranslateJob({ words: 1, captions: 3 }), 'word');
+});
+
+test('caption when no words', () => {
+  assert.equal(nextTranslateJob({ words: 0, captions: 3 }), 'caption');
+});
+
+test('translation idle', () => {
+  assert.equal(nextTranslateJob({ words: 0, captions: 0 }), null);
 });

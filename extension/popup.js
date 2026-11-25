@@ -91,6 +91,7 @@ function renderStats(s) {
   if (s.lagSec != null) parts.push(`~${s.lagSec} s behind`);
   if (s.gapSec > 0) parts.push(`lost ${s.gapSec} s audio`);
   if (s.passMs != null) parts.push(`pass ${s.passMs} ms`);
+  if (s.bufferSec != null) parts.push(`buf ${s.bufferSec} s`);
   if (s.translateMs != null) parts.push(`translate ${s.translateMs} ms${s.translateWaitMs ? ` (+${s.translateWaitMs} ms wait)` : ''}`);
   statsEl.textContent = parts.join(' · ');
   statsEl.hidden = false;

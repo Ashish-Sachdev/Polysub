@@ -1,15 +1,15 @@
 import { FrameClassifier } from './audio/classifier.js';
 import { Streamer, normWord } from './audio/streamer.js';
 import { keepAfterFlush } from './audio/buffer.js';
-import { nextJob } from './audio/scheduler.js';
+import { nextWhisperJob, nextTranslateJob } from './audio/scheduler.js';
 import { looksLikeHallucination } from './text.js';
 import { AUTO_LANGUAGE, DEFAULT_SETTINGS, getLanguage, languageForCode, languageName } from './languages.js';
 import { createTranscriber, createTranslator } from './inference-client.js';
 
 const SAMPLE_RATE = 16000;
-// On CPU every pass re-reads the whole buffer, so keep it short to keep passes fast.
+// Every pass re-decodes the whole buffer (on GPU too, token by token), so keep it short to keep passes fast.
 const STREAM_THRESHOLDS = {
-  webgpu: { trimSec: 10, forcedTrimSec: 15, hardCapSec: 20 },
+  webgpu: { trimSec: 6, forcedTrimSec: 10, hardCapSec: 14 },
   wasm: { trimSec: 6, forcedTrimSec: 10, hardCapSec: 14 }
 };
 
@@ -45,10 +45,8 @@ let wordJobs = [];
 const wordCache = new Map();
 const wordPending = new Map();
 let captionJobs = [];
-let lastJob = null;
 let passLatencyMs = 0;
-let loopRunning = false;
-let wake = null;
+const wakers = new Set();
 let transcriber = null;
 let captureStartEpochMs = 0;
 
@@ -61,11 +59,15 @@ function sendStats() {
 }
 
 function notify() {
-  if (wake) {
-    const w = wake;
-    wake = null;
-    w();
-  }
+  for (const w of wakers) w();
+  wakers.clear();
+}
+
+function waitForWork() {
+  return new Promise((resolve) => {
+    wakers.add(resolve);
+    setTimeout(resolve, 250);
+  });
 }
 
 function speechMsInBuffer() {
@@ -180,7 +182,8 @@ async function runPass(mySession) {
   if (stats) {
     stats.passMs = Math.round(latency);
     stats.bufferSec = Number((length / SAMPLE_RATE).toFixed(1));
-    stats.lagSec = Number(((totalSamples - (bufferStartSample + length)) / SAMPLE_RATE + latency / 1000).toFixed(1));
+    // How far the newest text on screen trails the live audio.
+    stats.lagSec = Number(((totalSamples - (bufferStartSample + length)) / SAMPLE_RATE).toFixed(1));
     stats.gapSec = Number((gapSamples / SAMPLE_RATE).toFixed(1));
     sendStats();
   }
@@ -249,34 +252,40 @@ async function runWordJob() {
   }
 }
 
-async function loop(mySession) {
-  loopRunning = true;
-  try {
-    while (mySession === session) {
-      if (streamer) handleEvents(streamer.tick(performance.now(), passLatencyMs));
-      if (trailingSilenceMs >= 2000 && buffer.length > 0 && speechMsInBuffer() < 300 && streamer && streamer.line.words.length === 0 && streamer.tentative.length === 0) buffer = [];
-      const job = nextJob({ words: wordJobs.length, detect: detectDue(), passDue: passDue(), captions: captionJobs.length, lastJob });
-      if (!job) {
-        await new Promise((resolve) => {
-          wake = resolve;
-          setTimeout(resolve, 250);
-        });
-        continue;
-      }
-      lastJob = job;
-      try {
-        if (job === 'word') await runWordJob();
-        else if (job === 'pass') await runPass(mySession);
-        else if (job === 'detect') await runDetect(mySession);
-        else await runCaptionJob(mySession);
-      } catch (error) {
-        console.error('[LinguaLens] job failed', job, error);
-        if (job === 'detect') detectState = 'done';
-        send({ type: 'status', state: job === 'pass' || job === 'detect' ? 'chunk-error' : 'translation-error', message: String(error?.message || error) });
-      }
+async function whisperLoop(mySession) {
+  while (mySession === session) {
+    if (streamer) handleEvents(streamer.tick(performance.now(), passLatencyMs));
+    if (trailingSilenceMs >= 2000 && buffer.length > 0 && speechMsInBuffer() < 300 && streamer && streamer.line.words.length === 0 && streamer.tentative.length === 0) buffer = [];
+    const job = nextWhisperJob({ detect: detectDue(), passDue: passDue() });
+    if (!job) {
+      await waitForWork();
+      continue;
     }
-  } finally {
-    loopRunning = false;
+    try {
+      if (job === 'detect') await runDetect(mySession);
+      else await runPass(mySession);
+    } catch (error) {
+      console.error('[LinguaLens] job failed', job, error);
+      if (job === 'detect') detectState = 'done';
+      send({ type: 'status', state: 'chunk-error', message: String(error?.message || error) });
+    }
+  }
+}
+
+async function translateLoop(mySession) {
+  while (mySession === session) {
+    const job = nextTranslateJob({ words: wordJobs.length, captions: activeLanguage ? captionJobs.length : 0 });
+    if (!job) {
+      await waitForWork();
+      continue;
+    }
+    try {
+      if (job === 'word') await runWordJob();
+      else await runCaptionJob(mySession);
+    } catch (error) {
+      console.error('[LinguaLens] translation job failed', error);
+      send({ type: 'status', state: 'translation-error', message: String(error?.message || error) });
+    }
   }
 }
 
@@ -314,7 +323,6 @@ async function start(streamId, rawSettings) {
   trailingSilenceMs = 0;
   wordJobs = [];
   captionJobs = [];
-  lastJob = null;
   passLatencyMs = 0;
   transcriber = null;
   captureStartEpochMs = Date.now();
@@ -335,7 +343,8 @@ async function start(streamId, rawSettings) {
     stats.adapter = loaded.adapterLabel;
     send({ type: 'status', state: 'model-ready', device: loaded.device, adapter: loaded.adapterLabel, modelId: loaded.modelId, modelSize: loaded.modelSize });
     sendStats();
-    loop(chunkSession);
+    whisperLoop(chunkSession);
+    translateLoop(chunkSession);
   }, (error) => send({ type: 'status', state: 'error', message: `Model load failed: ${String(error?.message || error)}` }));
 
   stream = await navigator.mediaDevices.getUserMedia({
