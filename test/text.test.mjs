@@ -41,3 +41,12 @@ test('looksLikeHallucination rejects empty, known boilerplate, loops and too-fas
   assert.equal(looksLikeHallucination('un deux trois quatre cinq six sept huit neuf dix onze douze treize', 2), true);
   assert.equal(looksLikeHallucination('Bonjour à tous, bienvenue dans le podcast.', 5), false);
 });
+
+test('looksLikeHallucination allows natural speech with scattered repeats', () => {
+  assert.equal(
+    looksLikeHallucination("Okay, I'm gonna let this and then I'm gonna let this I like that this guy actually has a lot of things and I'm gonna let", 10),
+    false
+  );
+  assert.equal(looksLikeHallucination('non non non', 2), false);
+  assert.equal(looksLikeHallucination('oui oui oui oui', 2), true);
+});

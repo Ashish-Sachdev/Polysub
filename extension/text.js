@@ -46,12 +46,18 @@ export function looksLikeHallucination(text, speechSec) {
   ];
   if (KNOWN.includes(norm)) return true;
   const words = norm.split(' ').filter(Boolean);
-  // Whisper loops on music; a 3-word phrase seen three times, or more than 6 words per second of speech, is not real speech.
-  const counts = new Map();
-  for (let i = 0; i + 3 <= words.length; i += 1) {
-    const key = words.slice(i, i + 3).join(' ');
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-    if (counts.get(key) >= 3) return true;
+  // Whisper loops on music: a 1–4 word phrase repeated back to back (a single word 4×), or more than 6 words per second of speech, is not real speech.
+  for (let n = 1; n <= 4; n += 1) {
+    const reps = n === 1 ? 4 : 3;
+    for (let i = 0; i + n * reps <= words.length; i += 1) {
+      const phrase = words.slice(i, i + n).join(' ');
+      let count = 1;
+      for (let r = 1; r < reps; r += 1) {
+        if (words.slice(i + r * n, i + (r + 1) * n).join(' ') !== phrase) break;
+        count += 1;
+      }
+      if (count === reps) return true;
+    }
   }
   if (speechSec > 0 && words.length / speechSec > 6) return true;
   return false;

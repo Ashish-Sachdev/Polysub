@@ -1,6 +1,6 @@
 {
   "name": "lingualens",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "On-device live subtitles for any tab's audio, for language learners.",

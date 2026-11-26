@@ -1,6 +1,6 @@
 import { FrameClassifier } from './audio/classifier.js';
 import { Streamer, normWord } from './audio/streamer.js';
-import { keepAfterFlush } from './audio/buffer.js';
+import { keepAfterFlush, overflowCut } from './audio/buffer.js';
 import { nextWhisperJob, nextTranslateJob } from './audio/scheduler.js';
 import { looksLikeHallucination } from './text.js';
 import { AUTO_LANGUAGE, DEFAULT_SETTINGS, getLanguage, languageForCode, languageName } from './languages.js';
@@ -188,6 +188,13 @@ async function runPass(mySession) {
     handleEvents(streamer.reset());
   }
   if (flush) buffer = keepAfterFlush(buffer, bufferStartSample + length);
+  const capped = overflowCut(buffer, streamer.options.hardCapSec + 2);
+  if (capped) {
+    handleEvents(streamer.reset());
+    buffer = capped;
+    if (stats) stats.overflowResets = (stats.overflowResets ?? 0) + 1;
+    console.warn('[LinguaLens] buffer overflow; dropped stale audio');
+  }
   if (stats) {
     stats.passMs = Math.round(latency);
     stats.bufferSec = Number((length / SAMPLE_RATE).toFixed(1));
@@ -335,7 +342,7 @@ async function start(streamId, rawSettings) {
   passLatencyMs = 0;
   transcriber = null;
   captureStartEpochMs = Date.now();
-  stats = { device: null, adapter: '', model: settings.modelSize, language: null, passMs: null, bufferSec: null, lagSec: null, lockedLagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null };
+  stats = { device: null, adapter: '', model: settings.modelSize, language: null, passMs: null, bufferSec: null, lagSec: null, lockedLagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null, overflowResets: 0 };
   getTranscriber(settings.modelSize).then(async (loaded) => {
     transcriber = loaded;
     streamer = new Streamer(STREAM_THRESHOLDS[loaded.device] ?? STREAM_THRESHOLDS.wasm);
