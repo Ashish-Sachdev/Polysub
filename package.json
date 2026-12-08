@@ -13,6 +13,7 @@
     "test:e2e:transcribe": "node test/e2e/transcribe.mjs",
     "test:e2e:stream": "node test/e2e/stream.mjs",
     "test:e2e:ahead-capture": "node test/e2e/ahead-capture.mjs",
+    "test:e2e:ahead": "node test/e2e/ahead.mjs",
     "test:e2e:language": "node test/e2e/language.mjs"
   },
   "dependencies": {

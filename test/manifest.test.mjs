@@ -53,6 +53,8 @@ test('every referenced file exists', () => {
     'hook.js',
     'ahead/fmp4.js',
     'ahead/capture.js',
+    'ahead/pcm.js',
+    'ahead/planner.js',
     'audio/chunker.js',
     'audio/classifier.js',
     'audio/scheduler.js',

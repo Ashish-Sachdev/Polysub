@@ -51,8 +51,14 @@ async function main() {
     await worker.evaluate(() => {
       self.__chunks = [];
       chrome.runtime.onMessage.addListener((m) => {
-        if (m?.target !== 'background' || m.type !== 'ahead-chunk') return false;
-        self.__chunks.push({ ...m, at: Date.now() });
+        if (m?.target !== 'background' || m.type !== 'ahead-audio') return false;
+        self.__chunks.push({
+          mediaStart: m.mediaStart,
+          duration: m.duration,
+          playbackTime: m.playbackTime,
+          frameUrl: m.frameUrl,
+          at: Date.now()
+        });
         return false;
       });
     });

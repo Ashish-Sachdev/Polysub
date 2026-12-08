@@ -1,5 +1,6 @@
 const OFFSCREEN_URL = 'offscreen.html';
 let transcriptChain = Promise.resolve();
+let aheadChain = Promise.resolve();
 
 async function getState() {
   const { capture } = await chrome.storage.session.get('capture');
@@ -20,9 +21,9 @@ async function ensureOffscreen() {
   });
 }
 
-async function sendToTab(tabId, message) {
+async function sendToTab(tabId, message, frameId = null) {
   try {
-    await chrome.tabs.sendMessage(tabId, message);
+    await chrome.tabs.sendMessage(tabId, message, frameId === null ? undefined : { frameId });
   } catch {}
 }
 
@@ -86,13 +87,14 @@ async function startCapture({ tabId, streamId, settings }) {
   await sendToTab(tabId, { target: 'content', type: 'config', settings });
   await updateTranscript(() => []);
   await chrome.storage.session.remove(['lastStatus', 'lastStats']);
-  await chrome.storage.session.set({ capture: { tabId, settings, documentId } });
+  await chrome.storage.session.set({ capture: { tabId, settings, documentId, mode: 'live', aheadFrameId: null } });
 
   const response = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start', streamId, settings });
   if (!response?.ok) {
     await stopCapture();
     return { ok: false, error: response?.error ?? 'offscreen-start-failed' };
   }
+  await sendToTab(tabId, { target: 'content', type: 'ahead-arm' });
   return { ok: true };
 }
 
@@ -105,6 +107,8 @@ async function stopCapture() {
     } catch {}
     await chrome.offscreen.closeDocument();
   }
+  if (current) await sendToTab(current.tabId, { target: 'content', type: 'ahead-disarm' });
+  if (current?.mode === 'ahead') await sendToTab(current.tabId, { target: 'content', type: 'status', state: 'stopped' }, current.aheadFrameId);
   if (current) await sendToTab(current.tabId, { target: 'content', type: 'status', state: 'stopped' });
   notifyPopup({ type: 'status', state: 'stopped' });
 }
@@ -115,17 +119,17 @@ async function relayFromOffscreen(message) {
     notifyPopup(message);
     return;
   }
-  if (message.type === 'caption') updateTranscript((list) => [...list, { id: message.id, text: message.text, start: message.start, end: message.end, translation: message.translation ?? null }]);
+  if (message.type === 'caption') updateTranscript((list) => [...list, { id: message.id, text: message.text, start: message.mediaStart ?? message.start, end: message.mediaEnd ?? message.end, translation: message.translation ?? null }]);
   if (message.type === 'caption-translation') updateTranscript((list) => list.map((s) => (s.id === message.id ? { ...s, translation: message.translation } : s)));
   if (message.type === 'status') chrome.storage.session.set({ lastStatus: message });
   const current = await getState();
   if (!current) return;
-  await sendToTab(current.tabId, { ...message, target: 'content' });
+  await sendToTab(current.tabId, { ...message, target: 'content' }, current.mode === 'ahead' ? current.aheadFrameId : null);
   if (message.type === 'status') notifyPopup(message);
   if (message.type === 'status' && (message.state === 'ended' || message.state === 'error')) await stopCapture();
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.target !== 'background') return false;
 
   if (message.type === 'start') {
@@ -156,6 +160,39 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  // The first frame that delivers stream audio wins: stop tab capture and transcribe its audio ahead of playback.
+  if (message.type === 'ahead-audio') {
+    aheadChain = aheadChain
+      .then(async () => {
+        const current = await getState();
+        if (!current || current.tabId !== sender.tab?.id) return;
+        if (current.mode !== 'ahead') {
+          const next = { ...current, mode: 'ahead', aheadFrameId: sender.frameId };
+          await chrome.storage.session.set({ capture: next });
+          await sendToTab(current.tabId, { target: 'content', type: 'status', state: 'stopped' }, 0);
+          await sendToTab(current.tabId, { target: 'content', type: 'ahead-activate' }, sender.frameId);
+          try {
+            await chrome.runtime.sendMessage({ target: 'offscreen', type: 'ahead-start' });
+          } catch {}
+          notifyPopup({ type: 'status', state: 'ahead-active' });
+        } else if (sender.frameId !== current.aheadFrameId) return;
+        try {
+          await chrome.runtime.sendMessage({ target: 'offscreen', type: 'ahead-audio', mediaStart: message.mediaStart, pcm: message.pcm });
+        } catch {}
+      })
+      .catch((error) => console.error('[LinguaLens] ahead relay failed', error));
+    return false;
+  }
+
+  if (message.type === 'ahead-position') {
+    getState().then((current) => {
+      if (current?.mode === 'ahead' && current.tabId === sender.tab?.id && sender.frameId === current.aheadFrameId) {
+        chrome.runtime.sendMessage({ target: 'offscreen', type: 'ahead-position', time: message.time, paused: message.paused }).catch(() => {});
+      }
+    });
+    return false;
+  }
+
   if (message.type === 'levels' || message.type === 'live' || message.type === 'status' || message.type === 'caption' || message.type === 'caption-translation' || message.type === 'stats') {
     relayFromOffscreen(message);
     return false;
@@ -182,4 +219,4 @@ async function armAhead(tabId) {
 }
 
 // Exposed for the end-to-end test, which drives capture from the service worker.
-self.lingualens = { startCapture, stopCapture, getState, armAhead };
+self.lingualens = { startCapture, stopCapture, getState, armAhead, getMode: async () => (await getState())?.mode ?? null };

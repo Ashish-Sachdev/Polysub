@@ -5,6 +5,8 @@ import { nextWhisperJob, nextTranslateJob } from './audio/scheduler.js';
 import { looksLikeHallucination } from './text.js';
 import { AUTO_LANGUAGE, DEFAULT_SETTINGS, getLanguage, languageForCode, languageName } from './languages.js';
 import { createTranscriber, createTranslator } from './inference-client.js';
+import { base64ToFloat } from './ahead/pcm.js';
+import { mergeRanges, nextWindow, keepSegments, splitLine } from './ahead/planner.js';
 
 const SAMPLE_RATE = 16000;
 // Every pass re-decodes the whole buffer (on GPU too, token by token), so keep it short to keep passes fast.
@@ -49,6 +51,12 @@ let passLatencyMs = 0;
 const wakers = new Set();
 let transcriber = null;
 let captureStartEpochMs = 0;
+
+let aheadMode = false;
+let aheadAudio = [];
+let aheadDone = [];
+let aheadPlayback = 0;
+let aheadCaptionId = 100000;
 
 function send(message) {
   chrome.runtime.sendMessage({ ...message, target: 'background' }).catch(() => {});
@@ -205,19 +213,7 @@ async function runPass(mySession) {
   }
 }
 
-async function runDetect(mySession) {
-  const tail = buffer.slice(-50);
-  const length = tail.reduce((s, e) => s + e.frame.length, 0);
-  const samples = new Float32Array(length);
-  let o = 0;
-  for (const e of tail) {
-    samples.set(e.frame, o);
-    o += e.frame.length;
-  }
-  const code = await transcriber.detectLanguage(samples);
-  if (mySession !== session) return;
-  detectState = 'done';
-  detectedCode = code;
+function applyDetectedLanguage(code) {
   const name = languageName(code ?? 'und');
   if (activeSettings.audioLanguage === AUTO_LANGUAGE) {
     const lang = languageForCode(code);
@@ -237,6 +233,93 @@ async function runDetect(mySession) {
     stats.language = code;
     sendStats();
   }
+}
+
+async function runDetect(mySession) {
+  const tail = buffer.slice(-50);
+  const length = tail.reduce((s, e) => s + e.frame.length, 0);
+  const samples = new Float32Array(length);
+  let o = 0;
+  for (const e of tail) {
+    samples.set(e.frame, o);
+    o += e.frame.length;
+  }
+  const code = await transcriber.detectLanguage(samples);
+  if (mySession !== session) return;
+  detectState = 'done';
+  detectedCode = code;
+  applyDetectedLanguage(code);
+}
+
+function aheadRanges() {
+  return mergeRanges(aheadAudio.map((a) => ({ start: a.start, end: a.start + a.samples.length / SAMPLE_RATE })));
+}
+
+function aheadSlice(start, end) {
+  const samples = new Float32Array(Math.max(0, Math.round((end - start) * SAMPLE_RATE)));
+  for (const entry of aheadAudio) {
+    const entryStart = entry.start;
+    const entryEnd = entry.start + entry.samples.length / SAMPLE_RATE;
+    const overlapStart = Math.max(start, entryStart);
+    const overlapEnd = Math.min(end, entryEnd);
+    if (overlapStart >= overlapEnd) continue;
+    const to = Math.round((overlapStart - start) * SAMPLE_RATE);
+    const from = Math.round((overlapStart - entryStart) * SAMPLE_RATE);
+    const count = Math.min(Math.round((overlapEnd - overlapStart) * SAMPLE_RATE), samples.length - to, entry.samples.length - from);
+    if (count > 0) samples.set(entry.samples.subarray(from, from + count), to);
+  }
+  return samples;
+}
+
+function aheadDetectDue() {
+  return aheadMode && detectState === 'pending' && Boolean(transcriber) && aheadRanges().some((r) => r.end - Math.max(r.start, aheadPlayback) >= 3);
+}
+
+async function runAheadDetect(mySession) {
+  const r = aheadRanges().find((x) => x.end - Math.max(x.start, aheadPlayback) >= 3);
+  const from = Math.max(r.start, aheadPlayback);
+  const code = await transcriber.detectLanguage(aheadSlice(from, Math.min(r.end, from + 5)));
+  if (mySession !== session) return;
+  detectState = 'done';
+  detectedCode = code;
+  applyDetectedLanguage(code);
+}
+
+async function runAheadWindow(mySession, window) {
+  const samples = aheadSlice(window.start, window.end);
+  const length = window.end - window.start;
+  let rms = 0;
+  for (const s of samples) rms += s * s;
+  rms = Math.sqrt(rms / Math.max(1, samples.length));
+  // Silence: nothing to caption, and Whisper would only hallucinate.
+  if (rms < 0.003) {
+    aheadDone.push({ start: window.start, end: window.end });
+    return;
+  }
+  const t0 = performance.now();
+  const output = await transcriber.transcribeTimestamped(samples, activeLanguage.whisperLanguage);
+  if (mySession !== session) return;
+  const { kept, coveredUntil } = keepSegments(output.chunks, length, window.moreAudioAfter);
+  aheadDone.push({ start: window.start, end: window.start + coveredUntil });
+  for (const chunk of kept) {
+    const text = chunk.text.trim();
+    const segStart = window.start + chunk.timestamp[0];
+    const segEnd = window.start + chunk.timestamp[1];
+    if (!text || looksLikeHallucination(text, Math.max(0.5, segEnd - segStart))) continue;
+    for (const line of splitLine({ start: segStart, end: segEnd, text })) {
+      const id = aheadCaptionId++;
+      send({ type: 'caption', id, text: line.text, start: line.start, end: line.end, mediaStart: line.start, mediaEnd: line.end, ahead: true, translation: null });
+      if (activeSettings?.showTranslation) captionJobs.push({ id, text: line.text, queuedAt: performance.now() });
+    }
+  }
+  if (stats) {
+    stats.passMs = Math.round(performance.now() - t0);
+    stats.bufferSec = Number(length.toFixed(1));
+    const covering = mergeRanges(aheadDone).find((d) => d.start <= aheadPlayback + 0.5 && d.end > aheadPlayback);
+    stats.aheadLeadSec = covering ? Number((covering.end - aheadPlayback).toFixed(1)) : 0;
+    sendStats();
+  }
+  notify();
 }
 
 async function runCaptionJob(mySession) {
@@ -270,19 +353,36 @@ async function runWordJob() {
 
 async function whisperLoop(mySession) {
   while (mySession === session) {
-    if (streamer) handleEvents(streamer.tick(performance.now(), passLatencyMs));
-    if (trailingSilenceMs >= 2000 && buffer.length > 0 && speechMsInBuffer() < 300 && streamer && streamer.line.words.length === 0 && streamer.tentative.length === 0) buffer = [];
-    const job = nextWhisperJob({ detect: detectDue(), passDue: passDue() });
+    let aheadNext = null;
+    if (!aheadMode) {
+      if (streamer) handleEvents(streamer.tick(performance.now(), passLatencyMs));
+      if (trailingSilenceMs >= 2000 && buffer.length > 0 && speechMsInBuffer() < 300 && streamer && streamer.line.words.length === 0 && streamer.tentative.length === 0) buffer = [];
+    }
+    let job = null;
+    if (aheadMode) {
+      if (aheadDetectDue()) job = 'ahead-detect';
+      else if (activeLanguage) {
+        const w = nextWindow({ available: aheadRanges(), done: aheadDone, playback: aheadPlayback });
+        if (w) {
+          job = 'ahead-window';
+          aheadNext = w;
+        }
+      }
+    } else {
+      job = nextWhisperJob({ detect: detectDue(), passDue: passDue() });
+    }
     if (!job) {
       await waitForWork();
       continue;
     }
     try {
-      if (job === 'detect') await runDetect(mySession);
+      if (job === 'ahead-detect') await runAheadDetect(mySession);
+      else if (job === 'ahead-window') await runAheadWindow(mySession, aheadNext);
+      else if (job === 'detect') await runDetect(mySession);
       else await runPass(mySession);
     } catch (error) {
       console.error('[LinguaLens] job failed', job, error);
-      if (job === 'detect') detectState = 'done';
+      if (job === 'detect' || job === 'ahead-detect') detectState = 'done';
       send({ type: 'status', state: 'chunk-error', message: String(error?.message || error) });
     }
   }
@@ -341,8 +441,13 @@ async function start(streamId, rawSettings) {
   captionJobs = [];
   passLatencyMs = 0;
   transcriber = null;
+  aheadMode = false;
+  aheadAudio = [];
+  aheadDone = [];
+  aheadPlayback = 0;
+  aheadCaptionId = 100000;
   captureStartEpochMs = Date.now();
-  stats = { device: null, adapter: '', model: settings.modelSize, language: null, passMs: null, bufferSec: null, lagSec: null, lockedLagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null, overflowResets: 0 };
+  stats = { device: null, adapter: '', model: settings.modelSize, language: null, passMs: null, bufferSec: null, lagSec: null, lockedLagSec: null, gapSec: 0, translateMs: null, translateWaitMs: null, overflowResets: 0, mode: 'live', aheadLeadSec: null };
   getTranscriber(settings.modelSize).then(async (loaded) => {
     transcriber = loaded;
     streamer = new Streamer(STREAM_THRESHOLDS[loaded.device] ?? STREAM_THRESHOLDS.wasm);
@@ -414,20 +519,7 @@ async function start(streamId, rawSettings) {
   send({ type: 'status', state: 'capturing' });
 }
 
-async function stop() {
-  session += 1;
-  classifier = null;
-  streamer = null;
-  buffer = [];
-  wordJobs.forEach((j) => j.resolve({ ok: false, error: 'LinguaLens stopped' }));
-  wordJobs = [];
-  wordPending.clear();
-  captionJobs = [];
-  transcriber = null;
-  notify();
-  stats = null;
-  activeSettings = null;
-  activeLanguage = null;
+async function stopAudioGraph() {
   if (captureNode) {
     captureNode.port.onmessage = null;
     captureNode.disconnect();
@@ -447,6 +539,28 @@ async function stop() {
   }
 }
 
+async function stop() {
+  session += 1;
+  classifier = null;
+  streamer = null;
+  buffer = [];
+  wordJobs.forEach((j) => j.resolve({ ok: false, error: 'LinguaLens stopped' }));
+  wordJobs = [];
+  wordPending.clear();
+  captionJobs = [];
+  transcriber = null;
+  aheadMode = false;
+  aheadAudio = [];
+  aheadDone = [];
+  aheadPlayback = 0;
+  aheadCaptionId = 100000;
+  notify();
+  stats = null;
+  activeSettings = null;
+  activeLanguage = null;
+  await stopAudioGraph();
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.target !== 'offscreen') return false;
 
@@ -460,6 +574,33 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
     );
     return true;
+  }
+
+  if (message.type === 'ahead-start') {
+    aheadMode = true;
+    stopAudioGraph();
+    buffer = [];
+    streamer = new Streamer(STREAM_THRESHOLDS[transcriber?.device] ?? STREAM_THRESHOLDS.wasm);
+    if (stats) {
+      stats.mode = 'ahead';
+      sendStats();
+    }
+    notify();
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === 'ahead-audio') {
+    aheadAudio.push({ start: message.mediaStart, samples: base64ToFloat(message.pcm) });
+    aheadAudio.sort((a, b) => a.start - b.start);
+    notify();
+    return false;
+  }
+
+  if (message.type === 'ahead-position') {
+    aheadPlayback = message.time ?? aheadPlayback;
+    notify();
+    return false;
   }
 
   if (message.type === 'stop') {
