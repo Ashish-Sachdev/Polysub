@@ -177,5 +177,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
   if ((await pingDocument(tabId)) !== current.documentId) await stopCapture();
 });
 
+async function armAhead(tabId) {
+  await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ahead-arm' });
+}
+
 // Exposed for the end-to-end test, which drives capture from the service worker.
-self.lingualens = { startCapture, stopCapture, getState };
+self.lingualens = { startCapture, stopCapture, getState, armAhead };
