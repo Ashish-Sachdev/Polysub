@@ -173,6 +173,72 @@ async function main() {
     check(translations.length >= 1, 'translations arrive');
     check((await page.evaluate(() => document.getElementById('lingualens-root'))) === null, 'top frame shows no live overlay');
 
+    // Ahead captions are all known by now; they must match the video time when replayed.
+    await collect();
+    const syncCaptions = [...captions].sort((a, b) => a.mediaStart - b.mediaStart);
+    const normalize = (value) => String(value ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const expectedAt = (t) => {
+      let found = null;
+      for (const caption of syncCaptions) {
+        if (caption.mediaStart > t + 0.05) break;
+        if (t < caption.mediaEnd + 0.6) found = caption;
+      }
+      return found;
+    };
+
+    await frame.evaluate(() => {
+      const v = document.getElementById('v');
+      v.currentTime = 0;
+      return v.play();
+    });
+
+    const readSample = () =>
+      frame.evaluate(() => {
+        const root = document.getElementById('lingualens-root');
+        const original = root?.shadowRoot?.querySelector('.ll-caption .ll-original');
+        return {
+          t: document.getElementById('v').currentTime,
+          shown: original?.textContent?.trim() ?? '',
+          captions: root?.shadowRoot?.querySelectorAll('.ll-caption').length ?? 0
+        };
+      });
+
+    const samples = [];
+    const syncDeadline = Date.now() + 30000;
+    while (Date.now() < syncDeadline) {
+      samples.push(await readSample());
+      if (await frame.evaluate(() => document.getElementById('v').ended)) break;
+      await sleep(300);
+    }
+
+    let matches = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      const shown = normalize(samples[i].shown);
+      const candidates = [samples[i - 1], samples[i], samples[i + 1]].filter(Boolean).map((s) => expectedAt(s.t));
+      if (candidates.some((c) => (c ? normalize(c.text) === shown : shown === ''))) matches += 1;
+    }
+    check(
+      matches / samples.length >= 0.9,
+      `displayed caption matches video time in ${Math.round((100 * matches) / samples.length)}% of ${samples.length} samples`
+    );
+    check(samples.reduce((max, s) => Math.max(max, s.captions), 0) <= 1, 'one caption block at a time');
+
+    await frame.evaluate(() => document.getElementById('v').pause());
+    await sleep(1000);
+    const pausedFirst = await readSample();
+    await sleep(1000);
+    const pausedSecond = await readSample();
+    check(normalize(pausedFirst.shown) === normalize(pausedSecond.shown), 'caption holds while paused');
+    await frame.evaluate(() => document.getElementById('v').play());
+
+    const seekTarget = syncCaptions[2];
+    await frame.evaluate((t) => {
+      document.getElementById('v').currentTime = t;
+    }, seekTarget.mediaStart + 0.2);
+    await sleep(400);
+    const seeked = await readSample();
+    check(normalize(seeked.shown) === normalize(seekTarget.text), 'seeking shows the caption at the new time');
+
     console.log('AHEAD E2E OK');
   } finally {
     await context.close();

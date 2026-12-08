@@ -18,8 +18,12 @@ export function createOverlay() {
   let settings = { showTranslation: true, fontSize: 28, debug: false };
   let repositionTimer = null;
   let statusTimer = null;
+  let aheadCaptions = [];
+  let aheadTimer = null;
+  let shownAheadId = null;
   const CAPTION_TTL_MS = 7000;
   const MAX_CAPTIONS = 1;
+  const AHEAD_HOLD_S = 0.6;
 
   function collectCandidates() {
     return [...document.querySelectorAll('video')]
@@ -127,6 +131,10 @@ export function createOverlay() {
   }
 
   function removeOverlay() {
+    clearInterval(aheadTimer);
+    aheadTimer = null;
+    aheadCaptions = [];
+    shownAheadId = null;
     if (!host) return;
     clearInterval(repositionTimer);
     clearTimeout(statusTimer);
@@ -204,21 +212,10 @@ export function createOverlay() {
     while (captionsEl.children.length > 1) captionsEl.firstElementChild.remove();
   }
 
-  function addCaption(message) {
-    ensureOverlay();
-    statusEl.hidden = true;
-    let caption;
-    if (liveEl && String(message.id) === liveEl.dataset.id) {
-      caption = liveEl;
-      caption.classList.remove('ll-live');
-      caption.replaceChildren();
-      liveEl = null;
-      liveLineId = null;
-    } else {
-      caption = document.createElement('div');
-      caption.className = 'll-caption';
-      caption.dataset.id = String(message.id);
-    }
+  function buildCaption(message) {
+    const caption = document.createElement('div');
+    caption.className = 'll-caption';
+    caption.dataset.id = String(message.id);
     const original = document.createElement('div');
     original.className = 'll-original';
     for (const token of tokenize(message.text)) {
@@ -236,6 +233,73 @@ export function createOverlay() {
     translation.className = 'll-translation';
     translation.textContent = message.translation ?? '';
     caption.append(original, translation);
+    return caption;
+  }
+
+  function currentVideo() {
+    let best = null;
+    let bestArea = 0;
+    for (const video of document.querySelectorAll('video')) {
+      const rect = video.getBoundingClientRect();
+      const area = rect.width * rect.height;
+      if (area > bestArea) {
+        bestArea = area;
+        best = video;
+      }
+    }
+    return best;
+  }
+
+  function aheadCaptionAt(t) {
+    let found = null;
+    for (const caption of aheadCaptions) {
+      if (caption.mediaStart > t + 0.05) break;
+      if (t < caption.mediaEnd + AHEAD_HOLD_S) found = caption;
+    }
+    return found;
+  }
+
+  // Ahead mode: captions are known before the video reaches them; show whichever one covers the current video time.
+  function tickAhead() {
+    if (pausedQueue) return;
+    const video = currentVideo();
+    if (!video) return;
+    const caption = aheadCaptionAt(video.currentTime);
+    if (caption && caption.id !== shownAheadId) {
+      ensureOverlay();
+      statusEl.hidden = true;
+      captionsEl.replaceChildren(buildCaption(caption));
+      shownAheadId = caption.id;
+    } else if (!caption && shownAheadId !== null) {
+      captionsEl.replaceChildren();
+      shownAheadId = null;
+    }
+  }
+
+  function addAheadCaption(message) {
+    const entry = {
+      id: message.id,
+      text: message.text,
+      mediaStart: message.mediaStart,
+      mediaEnd: message.mediaEnd,
+      translation: message.translation ?? null
+    };
+    const index = aheadCaptions.findIndex((caption) => caption.mediaStart > entry.mediaStart);
+    if (index === -1) aheadCaptions.push(entry);
+    else aheadCaptions.splice(index, 0, entry);
+    if (!aheadTimer) aheadTimer = setInterval(tickAhead, 100);
+    tickAhead();
+  }
+
+  function addCaption(message) {
+    ensureOverlay();
+    statusEl.hidden = true;
+    const caption = buildCaption(message);
+    if (liveEl && String(message.id) === liveEl.dataset.id) {
+      liveEl.replaceWith(caption);
+      liveEl = null;
+      liveLineId = null;
+    }
     captionsEl.append(caption);
     while (captionsEl.children.length > 1) captionsEl.firstElementChild.remove();
     // Keep the last line up until new words arrive, so text never blinks out between passes.
@@ -272,6 +336,7 @@ export function createOverlay() {
       pausedLive = null;
       renderLive(m);
     }
+    if (aheadTimer) tickAhead();
   }
 
   function onKeydown(event) {
@@ -371,6 +436,10 @@ export function createOverlay() {
       return;
     }
     if (message.type === 'caption') {
+      if (message.ahead) {
+        addAheadCaption(message);
+        return;
+      }
       if (pausedQueue) pausedQueue.push({ ...message });
       else addCaption(message);
       return;
@@ -380,6 +449,8 @@ export function createOverlay() {
       return;
     }
     if (message.type === 'caption-translation') {
+      const stored = aheadCaptions.find((caption) => caption.id === message.id);
+      if (stored) stored.translation = message.translation;
       setTranslation(message);
     }
   }

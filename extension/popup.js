@@ -46,6 +46,9 @@ function showStatusMessage(message) {
       setProgress(null);
       setStatus(`Listening · ${message.device}`);
       break;
+    case 'ahead-active':
+      setStatus('Ahead mode · captions in sync with the video');
+      break;
     case 'no-audio':
       setStatus('No audio detected. Is the video playing?');
       break;
@@ -86,17 +89,25 @@ function renderStats(s) {
   }
   const device = s.device === 'webgpu' ? `WebGPU${s.adapter ? ` (${s.adapter})` : ''}` : s.device === 'wasm' ? 'WASM (CPU)' : 'loading';
   const parts = [device];
-  if (s.language) parts.push(languageName(s.language));
-  parts.push(s.model);
-  if (s.lagSec != null) parts.push(`new words ~${s.lagSec} s`);
-  if (s.lockedLagSec != null) parts.push(`locked ~${s.lockedLagSec} s behind`);
-  if (s.gapSec > 0) parts.push(`lost ${s.gapSec} s audio`);
-  if (s.passMs != null) parts.push(`pass ${s.passMs} ms`);
-  if (s.bufferSec != null) parts.push(`buf ${s.bufferSec} s`);
+  if (s.mode === 'ahead') {
+    if (s.language) parts.push(languageName(s.language));
+    parts.push(s.model);
+    parts.push('ahead mode');
+    if (s.aheadLeadSec != null) parts.push(`${s.aheadLeadSec} s ready ahead`);
+    if (s.passMs != null) parts.push(`window ${s.passMs} ms`);
+  } else {
+    if (s.language) parts.push(languageName(s.language));
+    parts.push(s.model);
+    if (s.lagSec != null) parts.push(`new words ~${s.lagSec} s`);
+    if (s.lockedLagSec != null) parts.push(`locked ~${s.lockedLagSec} s behind`);
+    if (s.gapSec > 0) parts.push(`lost ${s.gapSec} s audio`);
+    if (s.passMs != null) parts.push(`pass ${s.passMs} ms`);
+    if (s.bufferSec != null) parts.push(`buf ${s.bufferSec} s`);
+  }
   if (s.translateMs != null) parts.push(`translate ${s.translateMs} ms${s.translateWaitMs ? ` (+${s.translateWaitMs} ms wait)` : ''}`);
   statsEl.textContent = parts.join(' · ');
   statsEl.hidden = false;
-  cpuHint.hidden = s.device !== 'wasm';
+  cpuHint.hidden = !(s.device === 'wasm' && s.mode !== 'ahead');
 }
 
 function render(state) {
