@@ -31,6 +31,6 @@ test('csvField quotes separators, quotes and newlines', () => {
 test('vocabToCsv writes Anki directives and one row per entry', () => {
   assert.equal(
     vocabToCsv([{ word: 'chat', translation: 'cat', sentence: 'Le chat, noir.', savedAt: '2026-11-25T12:00:00.000Z' }]),
-    '#separator:comma\n#html:false\n#columns:word,translation,sentence,date\n#tags:lingualens\nchat,cat,"Le chat, noir.",2026-11-25\n'
+    '#separator:comma\n#html:false\n#columns:word,translation,sentence,date\n#tags:polysub\nchat,cat,"Le chat, noir.",2026-11-25\n'
   );
 });

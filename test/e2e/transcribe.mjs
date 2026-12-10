@@ -85,25 +85,25 @@ async function main() {
       while (Date.now() < captionDeadline) {
         captions = await worker.evaluate(() => self.__captions);
         const words = await page.evaluate(
-          () => document.getElementById('lingualens-root')?.shadowRoot?.querySelectorAll('.ll-word').length ?? 0
+          () => document.getElementById('polysub-root')?.shadowRoot?.querySelectorAll('.ll-word').length ?? 0
         );
         if (words > maxWords) maxWords = words;
         if (testCase.language === 'fr' && !vocabChecked && maxWords > 0) {
-          const word = page.locator('#lingualens-root .ll-word').first();
+          const word = page.locator('#polysub-root .ll-word').first();
           await word.click();
           await page.waitForFunction(
             () => {
-              const t = document.getElementById('lingualens-root')?.shadowRoot?.querySelector('.ll-tooltip-translation')?.textContent ?? '…';
+              const t = document.getElementById('polysub-root')?.shadowRoot?.querySelector('.ll-tooltip-translation')?.textContent ?? '…';
               return t !== '…';
             },
             null,
             { timeout: 120000 }
           );
           const tip = await page.evaluate(
-            () => document.getElementById('lingualens-root').shadowRoot.querySelector('.ll-tooltip-translation').textContent
+            () => document.getElementById('polysub-root').shadowRoot.querySelector('.ll-tooltip-translation').textContent
           );
           console.log(`[fr] word tooltip: "${tip}"`);
-          await page.locator('#lingualens-root .ll-save').click();
+          await page.locator('#polysub-root .ll-save').click();
           const vocabDeadline = Date.now() + 5000;
           let vocab = [];
           while (Date.now() < vocabDeadline) {
@@ -158,7 +158,7 @@ async function main() {
         `[${testCase.language}] stats report device and pass latency`
       );
 
-      await worker.evaluate(() => self.lingualens.stopCapture());
+      await worker.evaluate(() => self.polysub.stopCapture());
 
       if (testCase.language === 'fr') {
         const extensionId = new URL(worker.url()).host;
@@ -173,7 +173,7 @@ async function main() {
         const [csvDownload] = await Promise.all([popup.waitForEvent('download'), popup.click('#export-vocab')]);
         const csv = await readFile(await csvDownload.path(), 'utf8');
         check(
-          csv.startsWith('#separator:comma\n#html:false\n#columns:word,translation,sentence,date\n#tags:lingualens\n') && csv.trim().split('\n').length === 5,
+          csv.startsWith('#separator:comma\n#html:false\n#columns:word,translation,sentence,date\n#tags:polysub\n') && csv.trim().split('\n').length === 5,
           '[fr] vocab CSV export is Anki-ready'
         );
         await popup.close();

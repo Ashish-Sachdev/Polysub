@@ -78,7 +78,7 @@ export async function startOnPage(worker, url, settings) {
     const tabs = await chrome.tabs.query({});
     const tab = tabs.find((t) => t.url === target) ?? tabs.find((t) => t.active && t.status === 'complete');
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
-    return self.lingualens.startCapture({ tabId: tab.id, streamId, settings });
+    return self.polysub.startCapture({ tabId: tab.id, streamId, settings });
   }, { target: url, settings });
 }
 

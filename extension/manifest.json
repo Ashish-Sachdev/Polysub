@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "LinguaLens",
+  "name": "PolySub",
   "version": "0.4.0",
   "description": "Live, on-device subtitles for any tab's audio. Built for learning French from movies.",
   "permissions": ["tabCapture", "offscreen", "activeTab", "storage", "scripting"],
@@ -14,7 +14,7 @@
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "LinguaLens",
+    "default_title": "PolySub",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

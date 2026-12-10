@@ -101,7 +101,7 @@ async function runCase(context, worker, server, { clip, settings, verify }) {
     }
     await verify(collected, playStart);
   } finally {
-    await worker.evaluate(() => self.lingualens.stopCapture());
+    await worker.evaluate(() => self.polysub.stopCapture());
     await page.close();
   }
 }

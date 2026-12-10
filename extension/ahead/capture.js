@@ -35,7 +35,7 @@ export function createAheadCapture({ onChunk, onError }) {
   }
 
   window.addEventListener('message', (event) => {
-    if (event.source !== window || !event.data || event.data.lingualens !== 'append') return;
+    if (event.source !== window || !event.data || event.data.polysub !== 'append') return;
     const data = event.data;
     const bytes = data.bytes instanceof Uint8Array ? data.bytes : new Uint8Array(data.bytes);
     if (data.isInit) {
@@ -49,10 +49,10 @@ export function createAheadCapture({ onChunk, onError }) {
 
   return {
     arm() {
-      window.postMessage({ lingualens: 'arm' }, '*');
+      window.postMessage({ polysub: 'arm' }, '*');
     },
     disarm() {
-      window.postMessage({ lingualens: 'disarm' }, '*');
+      window.postMessage({ polysub: 'disarm' }, '*');
     }
   };
 }

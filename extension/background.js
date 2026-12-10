@@ -37,7 +37,7 @@ function updateTranscript(change) {
       const { transcript = [] } = await chrome.storage.session.get('transcript');
       await chrome.storage.session.set({ transcript: change(transcript) });
     })
-    .catch((error) => console.error('[LinguaLens] transcript write failed', error));
+    .catch((error) => console.error('[PolySub] transcript write failed', error));
   return transcriptChain;
 }
 
@@ -54,7 +54,7 @@ async function updateSettings(settings) {
 }
 
 async function translateWord(word) {
-  if (!(await hasOffscreen())) return { ok: false, error: 'Start LinguaLens to translate words' };
+  if (!(await hasOffscreen())) return { ok: false, error: 'Start PolySub to translate words' };
   return chrome.runtime.sendMessage({ target: 'offscreen', type: 'translate-word', word });
 }
 
@@ -180,7 +180,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           await chrome.runtime.sendMessage({ target: 'offscreen', type: 'ahead-audio', mediaStart: message.mediaStart, pcm: message.pcm });
         } catch {}
       })
-      .catch((error) => console.error('[LinguaLens] ahead relay failed', error));
+      .catch((error) => console.error('[PolySub] ahead relay failed', error));
     return false;
   }
 
@@ -219,4 +219,4 @@ async function armAhead(tabId) {
 }
 
 // Exposed for the end-to-end test, which drives capture from the service worker.
-self.lingualens = { startCapture, stopCapture, getState, armAhead, getMode: async () => (await getState())?.mode ?? null };
+self.polysub = { startCapture, stopCapture, getState, armAhead, getMode: async () => (await getState())?.mode ?? null };

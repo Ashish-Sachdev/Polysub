@@ -93,7 +93,7 @@ async function main() {
     const modeDeadline = Date.now() + 20000;
     let mode = null;
     while (Date.now() < modeDeadline) {
-      mode = await worker.evaluate(() => self.lingualens.getMode());
+      mode = await worker.evaluate(() => self.polysub.getMode());
       if (mode === 'ahead') break;
       await sleep(100);
     }
@@ -171,7 +171,7 @@ async function main() {
     console.log(`WER ${wer.toFixed(2)}: "${text}"`);
     check(wer <= 0.35, `WER ${wer.toFixed(2)} <= 0.35`);
     check(translations.length >= 1, 'translations arrive');
-    check((await page.evaluate(() => document.getElementById('lingualens-root'))) === null, 'top frame shows no live overlay');
+    check((await page.evaluate(() => document.getElementById('polysub-root'))) === null, 'top frame shows no live overlay');
 
     // Ahead captions are all known by now; they must match the video time when replayed.
     await collect();
@@ -194,7 +194,7 @@ async function main() {
 
     const readSample = () =>
       frame.evaluate(() => {
-        const root = document.getElementById('lingualens-root');
+        const root = document.getElementById('polysub-root');
         const original = root?.shadowRoot?.querySelector('.ll-caption .ll-original');
         return {
           t: document.getElementById('v').currentTime,

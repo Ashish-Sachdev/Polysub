@@ -1,6 +1,6 @@
 (() => {
-  if (window.__lingualensLoaded) return;
-  window.__lingualensLoaded = true;
+  if (window.__polysubLoaded) return;
+  window.__polysubLoaded = true;
   const documentId = crypto.randomUUID();
 
   const pending = [];

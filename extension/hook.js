@@ -1,8 +1,8 @@
-// Runs in the page's own JS world: copies the media segments the site's player appends, so LinguaLens can transcribe audio before it plays. Nothing is stored or sent off the device.
+// Runs in the page's own JS world: copies the media segments the site's player appends, so PolySub can transcribe audio before it plays. Nothing is stored or sent off the device.
 
 (() => {
-  if (window.__lingualensHook) return;
-  window.__lingualensHook = true;
+  if (window.__polysubHook) return;
+  window.__polysubHook = true;
   try {
     let nextBufferId = 1;
     const meta = new WeakMap();
@@ -56,18 +56,18 @@
     }
 
     function post(entry, init) {
-      window.postMessage({ lingualens: 'append', id: entry.id, mime: entry.mime, timestampOffset: entry.timestampOffset, isInit: init, bytes: entry.bytes }, '*');
+      window.postMessage({ polysub: 'append', id: entry.id, mime: entry.mime, timestampOffset: entry.timestampOffset, isInit: init, bytes: entry.bytes }, '*');
     }
 
     window.addEventListener('message', (event) => {
-      if (event.source !== window || !event.data || event.data.lingualens !== 'arm') return;
+      if (event.source !== window || !event.data || event.data.polysub !== 'arm') return;
       armed = true;
       for (const entry of inits.values()) post(entry, true);
       for (const entry of fragments) post(entry, false);
     });
 
     window.addEventListener('message', (event) => {
-      if (event.source !== window || event.data?.lingualens !== 'disarm') return;
+      if (event.source !== window || event.data?.polysub !== 'disarm') return;
       armed = false;
     });
   } catch {}

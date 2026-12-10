@@ -141,7 +141,7 @@ async function main() {
     let maxBlocks = 0;
     for (let i = 0; i < 15; i += 1) {
       const blocks = await page.evaluate(
-        () => document.getElementById('lingualens-root')?.shadowRoot?.querySelectorAll('.ll-caption').length ?? 0
+        () => document.getElementById('polysub-root')?.shadowRoot?.querySelectorAll('.ll-caption').length ?? 0
       );
       maxBlocks = Math.max(maxBlocks, blocks);
       await sleep(200);
@@ -190,7 +190,7 @@ async function main() {
     }
     check(!repeated, 'no words repeated across consecutive captions');
 
-    await worker.evaluate(() => self.lingualens.stopCapture());
+    await worker.evaluate(() => self.polysub.stopCapture());
 
     await resetCollectors(worker);
     const restarted = await startOnPage(worker, url, { ...settings, debug: false });
@@ -208,13 +208,13 @@ async function main() {
     }
     check(lookupCaptions.length > 0, 'caption arrives for word lookup');
 
-    const firstWord = page.locator('#lingualens-root .ll-word').first();
+    const firstWord = page.locator('#polysub-root .ll-word').first();
     const wordText = await firstWord.getAttribute('data-word');
     await firstWord.click();
     const clickAt = await page.evaluate(() => Date.now());
     await page.waitForFunction(
       () => {
-        const t = document.getElementById('lingualens-root')?.shadowRoot?.querySelector('.ll-tooltip-translation')?.textContent ?? '…';
+        const t = document.getElementById('polysub-root')?.shadowRoot?.querySelector('.ll-tooltip-translation')?.textContent ?? '…';
         return t !== '…';
       },
       null,
@@ -229,20 +229,20 @@ async function main() {
 
     await page.keyboard.press('Escape');
     await page.waitForFunction(
-      () => !document.getElementById('lingualens-root')?.shadowRoot?.querySelector('.ll-tooltip'),
+      () => !document.getElementById('polysub-root')?.shadowRoot?.querySelector('.ll-tooltip'),
       null,
       { timeout: 5000 }
     );
     const repeatedIndex = await page.evaluate((word) => {
-      const shadow = document.getElementById('lingualens-root')?.shadowRoot;
+      const shadow = document.getElementById('polysub-root')?.shadowRoot;
       if (!shadow) return -1;
       return [...shadow.querySelectorAll('.ll-word')].findIndex((el) => el.dataset.word === word);
     }, wordText);
-    await page.locator('#lingualens-root .ll-word').nth(repeatedIndex).click();
+    await page.locator('#polysub-root .ll-word').nth(repeatedIndex).click();
     const secondClickAt = await page.evaluate(() => Date.now());
     await page.waitForFunction(
       () => {
-        const t = document.getElementById('lingualens-root')?.shadowRoot?.querySelector('.ll-tooltip-translation')?.textContent ?? '…';
+        const t = document.getElementById('polysub-root')?.shadowRoot?.querySelector('.ll-tooltip-translation')?.textContent ?? '…';
         return t !== '…';
       },
       null,
@@ -254,7 +254,7 @@ async function main() {
     console.log(`repeat lookup ${second} ms`);
 
     await lookupEnded;
-    await worker.evaluate(() => self.lingualens.stopCapture());
+    await worker.evaluate(() => self.polysub.stopCapture());
 
     console.log('STREAM E2E OK');
   } finally {

@@ -201,7 +201,7 @@ async function runPass(mySession) {
     handleEvents(streamer.reset());
     buffer = capped;
     if (stats) stats.overflowResets = (stats.overflowResets ?? 0) + 1;
-    console.warn('[LinguaLens] buffer overflow; dropped stale audio');
+    console.warn('[PolySub] buffer overflow; dropped stale audio');
   }
   if (stats) {
     stats.passMs = Math.round(latency);
@@ -381,7 +381,7 @@ async function whisperLoop(mySession) {
       else if (job === 'detect') await runDetect(mySession);
       else await runPass(mySession);
     } catch (error) {
-      console.error('[LinguaLens] job failed', job, error);
+      console.error('[PolySub] job failed', job, error);
       if (job === 'detect' || job === 'ahead-detect') detectState = 'done';
       send({ type: 'status', state: 'chunk-error', message: String(error?.message || error) });
     }
@@ -399,14 +399,14 @@ async function translateLoop(mySession) {
       if (job === 'word') await runWordJob();
       else await runCaptionJob(mySession);
     } catch (error) {
-      console.error('[LinguaLens] translation job failed', error);
+      console.error('[PolySub] translation job failed', error);
       send({ type: 'status', state: 'translation-error', message: String(error?.message || error) });
     }
   }
 }
 
 function translateWord(word) {
-  if (!activeLanguage) return Promise.resolve({ ok: false, error: 'LinguaLens is not running' });
+  if (!activeLanguage) return Promise.resolve({ ok: false, error: 'PolySub is not running' });
   const key = `${activeLanguage.code}|${activeLanguage.translateTo}|${normWord(word)}`;
   if (wordCache.has(key)) return Promise.resolve({ ok: true, translation: wordCache.get(key), cached: true });
   if (wordPending.has(key)) return wordPending.get(key);
@@ -544,7 +544,7 @@ async function stop() {
   classifier = null;
   streamer = null;
   buffer = [];
-  wordJobs.forEach((j) => j.resolve({ ok: false, error: 'LinguaLens stopped' }));
+  wordJobs.forEach((j) => j.resolve({ ok: false, error: 'PolySub stopped' }));
   wordJobs = [];
   wordPending.clear();
   captionJobs = [];

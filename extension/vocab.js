@@ -11,7 +11,7 @@ export function csvField(value) {
 
 // Anki reads the leading #directives, so the file imports without choosing a separator or field mapping.
 export function vocabToCsv(entries) {
-  const lines = ['#separator:comma', '#html:false', '#columns:word,translation,sentence,date', '#tags:lingualens'];
+  const lines = ['#separator:comma', '#html:false', '#columns:word,translation,sentence,date', '#tags:polysub'];
   for (const entry of entries) {
     lines.push([entry.word, entry.translation, entry.sentence, entry.savedAt ? localDate(entry.savedAt) : ''].map(csvField).join(','));
   }

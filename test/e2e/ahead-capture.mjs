@@ -89,7 +89,7 @@ async function main() {
     await worker.evaluate(async () => {
       const tabs = await chrome.tabs.query({});
       const tab = tabs.find((t) => t.url?.includes('top.html')) ?? tabs.find((t) => t.active && t.status === 'complete');
-      await self.lingualens.armAhead(tab.id);
+      await self.polysub.armAhead(tab.id);
     });
 
     await waitForChunks(worker, 5, 15000);
@@ -104,8 +104,8 @@ async function main() {
     const lead = Math.max(...chunks.map((c) => c.mediaStart - (c.playbackTime ?? 0)));
     check(lead >= 10, `audio captured ${lead.toFixed(1)} s ahead of playback`);
 
-    check((await page.evaluate(() => document.getElementById('lingualens-root'))) === null, 'top frame drew no live overlay');
-    check((await frame.evaluate(() => document.getElementById('lingualens-root'))) === null, 'player iframe drew no live overlay');
+    check((await page.evaluate(() => document.getElementById('polysub-root'))) === null, 'top frame drew no live overlay');
+    check((await frame.evaluate(() => document.getElementById('polysub-root'))) === null, 'player iframe drew no live overlay');
 
     console.log('AHEAD CAPTURE E2E OK');
   } finally {

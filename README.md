@@ -1,6 +1,6 @@
-<p align="center"><img src="extension/icons/icon-128.png" width="96" alt="LinguaLens icon"></p>
+<p align="center"><img src="extension/icons/icon-128.png" width="96" alt="PolySub icon"></p>
 
-<h1 align="center">LinguaLens</h1>
+<h1 align="center">PolySub</h1>
 
 <p align="center"><b>Live subtitles for any tab's audio, running 100% in your browser.</b><br>
 Built for learning French from movies on sites that have no subtitles.</p>
@@ -11,11 +11,11 @@ Built for learning French from movies on sites that have no subtitles.</p>
 
 **No API keys. No server. No audio ever leaves your browser.**
 
-Speech recognition (OpenAI Whisper) and translation (MarianMT / OPUS-MT) run locally through [transformers.js](https://github.com/huggingface/transformers.js) and ONNX Runtime Web. Whisper uses your GPU via WebGPU when it's available and your CPU via WebAssembly otherwise; translation always runs on WebAssembly. The extension makes exactly one kind of network request: downloading the model weights from Hugging Face the first time you use a model. After that they are served from the browser cache, and LinguaLens works offline.
+Speech recognition (OpenAI Whisper) and translation (MarianMT / OPUS-MT) run locally through [transformers.js](https://github.com/huggingface/transformers.js) and ONNX Runtime Web. Whisper uses your GPU via WebGPU when it's available and your CPU via WebAssembly otherwise; translation always runs on WebAssembly. The extension makes exactly one kind of network request: downloading the model weights from Hugging Face the first time you use a model. After that they are served from the browser cache, and PolySub works offline.
 
 ## What it does
 
-Pick the audio language, press **Start**, and LinguaLens listens to whatever the current tab is playing and puts subtitles over the video:
+Pick the audio language, press **Start**, and PolySub listens to whatever the current tab is playing and puts subtitles over the video:
 
 ```
             ┌──────────────────────────────────────┐
@@ -40,7 +40,7 @@ Click any word to see its translation, then **Save** it. At the end of the sessi
 - **Model choice**: *Auto* (base on WebGPU, tiny on CPU), or Whisper tiny, base or small. Download progress shows in the popup and on the page.
 - **Real-time streaming captions**: text follows continuous speech, so podcasts with no pauses work. Words lock in once Whisper is sure of them; the still-changing tail shows dimmed in italics.
 - **Live diagnostics** in the popup: device, model, how far behind the text is, and whether any audio was lost.
-- **You still hear the movie**: tab capture mutes the tab, so LinguaLens plays the audio back to you.
+- **You still hear the movie**: tab capture mutes the tab, so PolySub plays the audio back to you.
 - **Guards against Whisper's failure modes**: passes with no speech are skipped, output length is capped, and output that loops (a 3-word phrase three times), runs faster than 6 words per second, or is a known phantom phrase ("Thanks for watching!", "Merci d'avoir regardé") is rejected. A "No audio detected" hint appears if the tab goes silent.
 - **Extensible languages**: v1 ships English and French; adding a language is one entry in [`extension/languages.js`](extension/languages.js) plus a translation model id.
 
@@ -49,14 +49,14 @@ Click any word to see its translation, then **Save** it. At the end of the sessi
 Requirements: Chrome 116+ or another recent Chromium browser (Brave, Edge, Arc), and Node.js 18+.
 
 ```bash
-git clone https://github.com/Ashish-Sachdev/lingualens.git
-cd lingualens
+git clone https://github.com/Ashish-Sachdev/PolySub.git
+cd PolySub
 npm install        # also copies transformers.js + the ONNX runtime into extension/lib/
 ```
 
 1. Open `chrome://extensions` (`brave://extensions` in Brave, `edge://extensions` in Edge) and switch on **Developer mode**.
 2. Click **Load unpacked** and select the `extension/` folder.
-3. Open a tab with a video, click the LinguaLens icon, pick **Audio language**, and press **Start**.
+3. Open a tab with a video, click the PolySub icon, pick **Audio language**, and press **Start**.
 
 The first start downloads the models: whisper-base is about 80 MB on CPU (about 200 MB for the WebGPU variant), and the translation model is about 110 MB. Later starts load them from the browser cache.
 

@@ -59,7 +59,7 @@ function showStatusMessage(message) {
       setStatus(`Listening · ${message.name} detected`);
       break;
     case 'language-unsupported':
-      setStatus(`Detected ${message.name}. LinguaLens supports English and French.`, true);
+      setStatus(`Detected ${message.name}. PolySub supports English and French.`, true);
       break;
     case 'language-mismatch':
       setStatus(`This sounds like ${message.name}, not ${message.expectedName}. Choose Auto-detect.`, true);
@@ -255,12 +255,12 @@ button.addEventListener('click', async () => {
 
 srtButton.addEventListener('click', async () => {
   const { transcript = [] } = await chrome.storage.session.get('transcript');
-  download(`lingualens-${today()}.srt`, segmentsToSrt(transcript), 'application/x-subrip');
+  download(`polysub-${today()}.srt`, segmentsToSrt(transcript), 'application/x-subrip');
 });
 
 vocabButton.addEventListener('click', async () => {
   const { vocab = [] } = await chrome.storage.local.get('vocab');
-  download(`lingualens-vocab-${today()}.csv`, vocabToCsv(vocab), 'text/csv');
+  download(`polysub-vocab-${today()}.csv`, vocabToCsv(vocab), 'text/csv');
 });
 
 chrome.runtime.onMessage.addListener((message) => {

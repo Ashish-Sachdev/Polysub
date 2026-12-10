@@ -89,7 +89,7 @@ export function createOverlay() {
   function ensureOverlay() {
     if (host) return;
     host = document.createElement('div');
-    host.id = 'lingualens-root';
+    host.id = 'polysub-root';
     host.style.cssText = 'all: initial;';
     shadow = host.attachShadow({ mode: 'open' });
     const link = document.createElement('link');
@@ -417,11 +417,11 @@ export function createOverlay() {
       } else if (message.state === 'capturing') {
         showStatus('Loading model…');
       } else if (message.state === 'error') {
-        showStatus(`LinguaLens: ${message.message}`);
+        showStatus(`PolySub: ${message.message}`);
       } else if (message.state === 'translation-error') {
-        console.warn('[LinguaLens] translation failed', message.message);
+        console.warn('[PolySub] translation failed', message.message);
       } else if (message.state === 'chunk-error') {
-        console.warn('[LinguaLens] a chunk failed to transcribe', message.message);
+        console.warn('[PolySub] a chunk failed to transcribe', message.message);
       } else if (message.state === 'no-audio') {
         showStatus('No audio detected. Is the video playing?');
       } else if (message.state === 'audio-resumed') {
@@ -429,7 +429,7 @@ export function createOverlay() {
       } else if (message.state === 'language-detected') {
         showStatus(`${message.name} detected`, { autoHideMs: 2500 });
       } else if (message.state === 'language-unsupported') {
-        showStatus(`Detected ${message.name}. LinguaLens supports English and French.`);
+        showStatus(`Detected ${message.name}. PolySub supports English and French.`);
       } else if (message.state === 'language-mismatch') {
         showStatus(`This sounds like ${message.name}. Set Audio language to Auto-detect or ${message.name}.`, { autoHideMs: 10000 });
       }

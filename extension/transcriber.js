@@ -33,7 +33,7 @@ export async function createTranscriber({ modelSize, onProgress }) {
     await warmUp(asr);
   } catch (error) {
     if (config.device !== 'webgpu') throw error;
-    console.warn('[LinguaLens] WebGPU failed, falling back to wasm', error);
+    console.warn('[PolySub] WebGPU failed, falling back to wasm', error);
     config = backendConfig(false);
     size = resolveModelSize(modelSize, 'wasm');
     modelId = whisperModelId(size);
