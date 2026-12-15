@@ -26,7 +26,7 @@ Pick the audio language, press **Start**, and PolySub listens to whatever the cu
             └──────────────────────────────────────┘
 ```
 
-Click any word to see its translation, then **Save** it. At the end of the session, export your vocab to Anki and the transcript to an `.srt` file.
+Choose what the subtitles show: the original, the translation (the other language, so English audio can show French), or both. Click any word to see its translation, then **Save** it. At the end of the session, export your vocab to Anki and the transcript to an `.srt` file.
 
 ## Features
 

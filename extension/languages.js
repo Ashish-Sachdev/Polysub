@@ -14,8 +14,20 @@ export const DEFAULT_SETTINGS = {
   audioLanguage: AUTO_LANGUAGE,
   modelSize: 'auto',
   showTranslation: true,
+  captionMode: 'both',
   fontSize: 28
 };
+
+export const CAPTION_MODES = ['both', 'original', 'translation'];
+
+export function resolveCaptionMode(settings) {
+  if (CAPTION_MODES.includes(settings?.captionMode)) return settings.captionMode;
+  return settings?.showTranslation === false ? 'original' : 'both';
+}
+
+export function withCaptionMode(settings, mode) {
+  return { ...settings, captionMode: mode, showTranslation: mode !== 'original' };
+}
 
 export function getLanguage(code) {
   const language = LANGUAGES[code];

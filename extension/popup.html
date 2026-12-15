@@ -6,11 +6,20 @@
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-<header><h1>PolySub</h1><span id="version" class="version"></span><span class="badge">100% on-device</span></header>
+<header><div class="brand"><span class="logo">P</span><h1>PolySub</h1><span id="version" class="version"></span></div><span class="badge">100% on-device</span></header>
+<section class="card">
 <label class="field">Audio language <select id="audio-language"></select></label>
 <label class="field">Model <select id="model-size"><option value="auto">Auto · base on GPU, tiny on CPU</option><option value="tiny">Tiny · fastest</option><option value="base">Base · balanced (slow on CPU)</option><option value="small">Small · needs GPU</option></select></label>
-<label class="check"><input type="checkbox" id="show-translation"> Show translation</label>
+<div class="field"><span class="label">Show subtitles in</span>
+  <div class="segmented" id="caption-mode" role="radiogroup">
+    <button type="button" role="radio" data-mode="original">Original</button>
+    <button type="button" role="radio" data-mode="both">Both</button>
+    <button type="button" role="radio" data-mode="translation">Translation</button>
+  </div>
+  <span class="hint-small">Translation is the other language: English audio shows French, French audio shows English.</span>
+</div>
 <label class="field">Subtitle size <span id="font-size-value"></span><input type="range" id="font-size" min="18" max="44" step="2"></label>
+</section>
 <p id="restart-hint" class="hint" hidden>Restart to apply language or model changes.</p>
 <button id="toggle" type="button" class="primary">Start</button>
 <div id="progress" hidden><div id="progress-fill"></div></div>

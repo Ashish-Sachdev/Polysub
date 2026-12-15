@@ -6,7 +6,9 @@ import {
   getLanguage,
   languageForCode,
   languageName,
-  translationModelFor
+  translationModelFor,
+  resolveCaptionMode,
+  withCaptionMode
 } from '../extension/languages.js';
 
 test('french maps to whisper french', () => {
@@ -41,4 +43,32 @@ test('languageForCode only returns supported languages', () => {
 
 test('languageName gives the English display name', () => {
   assert.equal(languageName('es'), 'Spanish');
+});
+
+test('resolveCaptionMode returns an explicit valid mode', () => {
+  assert.equal(resolveCaptionMode({ captionMode: 'translation' }), 'translation');
+});
+
+test('resolveCaptionMode migrates showTranslation false to original', () => {
+  assert.equal(resolveCaptionMode({ showTranslation: false }), 'original');
+});
+
+test('resolveCaptionMode defaults to both', () => {
+  assert.equal(resolveCaptionMode({}), 'both');
+});
+
+test('resolveCaptionMode falls back for an invalid mode', () => {
+  assert.equal(resolveCaptionMode({ captionMode: 'bogus', showTranslation: false }), 'original');
+});
+
+test('withCaptionMode sets mode and derives showTranslation', () => {
+  assert.deepEqual(withCaptionMode({ fontSize: 20 }, 'original'), {
+    fontSize: 20,
+    captionMode: 'original',
+    showTranslation: false
+  });
+});
+
+test('withCaptionMode keeps showTranslation true for translation', () => {
+  assert.equal(withCaptionMode({}, 'translation').showTranslation, true);
 });

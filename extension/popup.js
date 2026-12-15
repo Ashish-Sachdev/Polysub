@@ -1,10 +1,10 @@
-import { LANGUAGES, DEFAULT_SETTINGS, languageName } from './languages.js';
+import { LANGUAGES, DEFAULT_SETTINGS, languageName, resolveCaptionMode, withCaptionMode } from './languages.js';
 import { segmentsToSrt } from './srt.js';
 import { vocabToCsv, localDate } from './vocab.js';
 
 const select = document.getElementById('audio-language');
 const modelSelect = document.getElementById('model-size');
-const translationBox = document.getElementById('show-translation');
+const modeButtons = [...document.querySelectorAll('#caption-mode button')];
 const fontRange = document.getElementById('font-size');
 const fontValue = document.getElementById('font-size-value');
 const restartHint = document.getElementById('restart-hint');
@@ -110,6 +110,14 @@ function renderStats(s) {
   cpuHint.hidden = !(s.device === 'wasm' && s.mode !== 'ahead');
 }
 
+function renderMode() {
+  for (const button of modeButtons) {
+    const active = button.dataset.mode === resolveCaptionMode(settings);
+    button.setAttribute('aria-checked', String(active));
+    button.classList.toggle('active', active);
+  }
+}
+
 function render(state) {
   runningHere = state.capturing && state.tabId === tab?.id;
   button.textContent = runningHere ? 'Stop' : 'Start';
@@ -176,7 +184,8 @@ async function init() {
   settings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
   select.value = settings.audioLanguage;
   modelSelect.value = settings.modelSize;
-  translationBox.checked = settings.showTranslation;
+  settings = withCaptionMode(settings, resolveCaptionMode(settings));
+  renderMode();
   fontRange.value = String(settings.fontSize);
   fontValue.textContent = `${settings.fontSize}px`;
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -201,10 +210,13 @@ modelSelect.addEventListener('change', () => {
   saveSettings();
 });
 
-translationBox.addEventListener('change', () => {
-  settings = { ...settings, showTranslation: translationBox.checked };
-  saveSettings();
-});
+for (const button of modeButtons) {
+  button.addEventListener('click', () => {
+    settings = withCaptionMode(settings, button.dataset.mode);
+    renderMode();
+    saveSettings();
+  });
+}
 
 fontRange.addEventListener('input', () => {
   fontValue.textContent = `${fontRange.value}px`;

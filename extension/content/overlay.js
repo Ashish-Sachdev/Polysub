@@ -83,6 +83,7 @@ export function createOverlay() {
     if (!rootEl) return;
     rootEl.style.setProperty('--ll-font', `${settings.fontSize}px`);
     rootEl.classList.toggle('ll-hide-translation', !settings.showTranslation);
+    rootEl.classList.toggle('ll-mode-translation', settings.captionMode === 'translation');
     debugEl.hidden = !settings.debug;
   }
 
