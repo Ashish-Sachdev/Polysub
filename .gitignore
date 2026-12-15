@@ -2,3 +2,4 @@ node_modules/
 extension/lib/
 bench/results/*.tmp
 .DS_Store
+dist/

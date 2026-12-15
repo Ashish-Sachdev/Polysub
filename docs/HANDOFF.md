@@ -1,4 +1,4 @@
-# Handoff: where PolySub stands (v0.4.0, 2026-12-15)
+# Handoff: where PolySub stands (v0.4.1, 2026-12-15)
 
 ## The user
 
@@ -33,9 +33,9 @@
 
 ## Known issues and next tasks (A3 and beyond)
 
-- [ ] **The ahead-mode pause test is weak.** It pauses after the clip has ended. Pause mid-playback and assert the caption holds.
-- [ ] **Flake:** "capture survives in-page (pushState) navigation" failed 2 of 24 smoke runs. The likely fix is to make `pingDocument` in `background.js` target `{ frameId: 0 }` explicitly, now that content.js runs in all frames.
-- [ ] **README:** add an ahead-mode section (how it works, sites it works on, DRM limits, the 40 MB rolling cache in hook.js) and mermaid for the hook → content → background → offscreen path.
+- [x] (done in 0.4.1) **The ahead-mode pause test is weak.** It pauses after the clip has ended. Pause mid-playback and assert the caption holds.
+- [x] (fixed in 0.4.1, ping targets frameId 0; rerun smoke many times to confirm) **Flake:** "capture survives in-page (pushState) navigation" failed 2 of 24 smoke runs. The likely fix is to make `pingDocument` in `background.js` target `{ frameId: 0 }` explicitly, now that content.js runs in all frames.
+- [x] (done in 0.4.1) **README:** add an ahead-mode section (how it works, sites it works on, DRM limits, the 40 MB rolling cache in hook.js) and mermaid for the hook → content → background → offscreen path.
 - [ ] **Field-test ahead mode on the user's site.** Not confirmed yet. If the popup stays in live mode, inspect what the player appends: WebM/Opus segments aren't supported yet, and some players use separate audio SourceBuffers.
 - [ ] **Ahead mode doesn't handle WebM/Opus segments** (YouTube-style DASH WebM). It falls back to live.
 - [ ] **WebGPU numbers are unmeasured** in the README; ask the user to run `npm run bench -- --headed --browser=<Brave path>`.
