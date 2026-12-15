@@ -105,6 +105,46 @@ flowchart LR
 6. **Translation.** Closed lines are translated and the translation arrives as a follow-up message, so the original never waits for it. Repeat word lookups are cached.
 7. **Exports.** The background keeps the transcript in `chrome.storage.session` (it survives Stop, unlike the offscreen document). Saved words live in `chrome.storage.local`. SRT times are seconds since you pressed Start.
 
+## Ahead mode
+
+On sites that stream through Media Source Extensions (MSE) without DRM, PolySub can show captions in sync with the video, like YouTube, instead of trailing the speaker.
+
+```mermaid
+flowchart LR
+  subgraph Page["Player page (any frame, even cross-origin)"]
+    PL["site player"]
+    H["hook.js<br/>main world<br/>wraps SourceBuffer.appendBuffer<br/>40 MB rolling cache"]
+    C["content.js<br/>overlay · video.currentTime"]
+  end
+  subgraph Ext["Extension"]
+    B["background.js<br/>routing · mode switch"]
+    subgraph O["offscreen document"]
+      D["fMP4 audio decode<br/>OfflineAudioContext"]
+      PLN["planner<br/>next 28 s window"]
+    end
+    IW["inference worker<br/>Whisper · OPUS-MT"]
+  end
+
+  PL -- "appendBuffer(segment)" --> H
+  H -- "copy (postMessage)" --> C
+  C -- "segments" --> B
+  B -- "segments" --> D
+  D -- "16 kHz PCM" --> PLN
+  PLN <-- "transcribe" --> IW
+  PLN -- "captions with movie timestamps" --> B
+  B --> C
+  C -- "show when currentTime reaches caption" --> PL
+```
+
+1. **Hook.** `hook.js` runs in the page's own JavaScript world, in every frame, so it also works when the player sits in a cross-origin iframe. It copies each segment the player appends and keeps the most recent ones in a rolling cache capped at 40 MB. Video and audio segments share this cache. Nothing is stored on disk or sent off the device.
+2. **Decode.** On Start, a session begins in live mode. When a frame delivers stream audio, the session switches to ahead mode and stops tab capture, which un-mutes the tab. The offscreen document picks the audio track by its `hdlr` type (`soun`) and decodes fragments one at a time with `decodeAudioData(init + fragment)`.
+3. **Transcribe ahead.** Whisper transcribes windows of up to 28 s with segment timestamps, ahead of playback. Players buffer roughly 20–30 s ahead, so captions are ready before they are due. Full windows are more accurate than live passes: WER 0.21 against 0.28–0.37 live in the e2e test (whisper-tiny on CPU).
+4. **Display.** Each caption carries movie time. The overlay shows it when `video.currentTime` reaches it, and pause and seek work as expected.
+
+**Works on:** sites whose player appends fragmented MP4 (H.264/AAC, HLS or DASH through MSE) to a `SourceBuffer`, with no DRM. **Falls back to live mode** on: DRM streams (the browser hides the decrypted audio, and PolySub never tries to bypass DRM), WebM/Opus segments (not supported yet), and players that don't use MSE.
+
+**Limits.** The 40 MB cache is shared by video and audio, so on very high-bitrate streams it holds less than 30 s of audio; this has not been measured on real sites. The popup shows which mode is active.
+
 ## Benchmarks
 
 `npm run bench` feeds 10 short clips (5 English from LibriSpeech, 5 French from Multilingual LibriSpeech) through a pause-based chunker and the bundled transformers.js the extension uses, and records per-chunk latency, real-time factor and word error rate. Raw results are in [`bench/results/`](bench/results/).
@@ -164,21 +204,19 @@ The end-to-end tests load the unpacked extension in Chromium and drive real `chr
 
 - **CPU speed.** Without WebGPU, Whisper runs single-threaded WASM (see the benchmark: use `tiny` on CPU). Multi-threaded WASM needs cross-origin isolation (COOP/COEP), and with that enabled Chrome refuses `getUserMedia` for tab capture in the offscreen document. Use `tiny` on slower machines.
 - **Lag on CPU.** Text runs about one Whisper pass behind the speaker: about 3–5 s with `tiny` on CPU. WebGPU should bring this under a second (unmeasured here).
-- **SRT times are relative to when you pressed Start.** Pausing or seeking the video shifts them; mapping captions to video time is on the roadmap.
+- **Live-mode SRT times are relative to when you pressed Start.** Pausing or seeking the video shifts them. In ahead mode captions carry video time.
 - **Music and noisy scenes.** The speech/pause classifier is energy-based, so it can't tell singing from dialogue. The hallucination filter catches the worst output; a model-based VAD (Silero) is on the roadmap.
 - **Native video fullscreen.** When a site fullscreens the `<video>` element itself (instead of its player container), the browser renders nothing on top of it, so subtitles hide until you exit fullscreen.
-- **DRM.** Tab capture works on most players, but some DRM-protected streams deliver silent audio to capture APIs.
+- **DRM.** Tab capture works on most players, but some DRM-protected streams deliver silent audio to capture APIs. Ahead mode doesn't work on DRM streams and never bypasses DRM.
 - **Restricted pages.** Chrome doesn't allow capturing `chrome://` pages or the Chrome Web Store.
 - **Word translations are context-free.** A clicked word is translated on its own, so idioms and elisions (*l'*, *qu'*) can come out literal.
 
 ## Roadmap
 
 - **More languages**: Spanish, German, Italian, Japanese. Whisper already supports them; each needs a translation model and an entry in `languages.js`.
-- **Auto language detection** from the first chunk, so you don't have to choose.
 - **Speaker-aware subtitles**: color lines by speaker using lightweight on-device diarization.
 - **Pronunciation score**: repeat a saved sentence into the mic and get a score from comparing your Whisper transcript and timing with the original.
 - **Silero VAD** to replace the energy VAD for music-heavy scenes.
-- **Video-time subtitles**: map captions to `video.currentTime` so SRT export survives pause and seek, and reset the stream on seek.
 - **A CPU streaming engine** (Vosk/Kaldi WASM, French model about 40 MB) for machines without WebGPU: partial text in about 200 ms, at lower accuracy.
 
 ## Project layout
@@ -188,6 +226,8 @@ extension/          the unpacked extension (load this folder)
   manifest.json
   popup.*           settings, Start/Stop, exports
   background.js     service worker: routing, transcript store
+  hook.js           main-world hook that copies MSE segments (ahead mode)
+  ahead/            fMP4 parsing, PCM helpers, ahead planner and capture (pure, unit-tested)
   offscreen.*       capture, playback, rolling buffer, scheduler loop
   worklet.js        AudioWorklet: 16 kHz mono frames
   inference-*.js    worker that runs Whisper and OPUS-MT off the audio thread, and its RPC client

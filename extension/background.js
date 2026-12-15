@@ -60,17 +60,17 @@ async function translateWord(word) {
 
 async function ensureContentScript(tabId) {
   try {
-    const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' });
+    const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' }, { frameId: 0 });
     if (response?.documentId) return response.documentId;
   } catch {}
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
-  const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' });
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['content.js'] });
+  const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' }, { frameId: 0 });
   return response.documentId;
 }
 
 async function pingDocument(tabId) {
   try {
-    const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' });
+    const response = await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'ping' }, { frameId: 0 });
     return response?.documentId ?? null;
   } catch {
     return null;

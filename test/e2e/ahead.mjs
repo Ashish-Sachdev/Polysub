@@ -223,11 +223,21 @@ async function main() {
     );
     check(samples.reduce((max, s) => Math.max(max, s.captions), 0) <= 1, 'one caption block at a time');
 
+    const midCaption = syncCaptions[1];
+    await frame.evaluate((t) => {
+      const v = document.getElementById('v');
+      v.currentTime = t;
+      return v.play();
+    }, midCaption.mediaStart + 0.3);
+    await sleep(500);
     await frame.evaluate(() => document.getElementById('v').pause());
-    await sleep(1000);
+    await sleep(300);
     const pausedFirst = await readSample();
-    await sleep(1000);
+    await sleep(2000);
     const pausedSecond = await readSample();
+    check(!(await frame.evaluate(() => document.getElementById('v').ended)), 'paused mid-playback, not after the end');
+    check(pausedFirst.shown !== '', 'a caption is showing at the pause');
+    check(pausedSecond.t === pausedFirst.t, 'video time holds while paused');
     check(normalize(pausedFirst.shown) === normalize(pausedSecond.shown), 'caption holds while paused');
     await frame.evaluate(() => document.getElementById('v').play());
 
