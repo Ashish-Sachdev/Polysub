@@ -56,6 +56,6 @@ npm run bench                     # per-chunk latency + WER (add --browser=<path
 
 - Commits are authored as `Ashish Sachdev <160813468+Ashish-Sachdev@users.noreply.github.com>`, with a `Co-Authored-By: Claude …` trailer.
 - Bump `version` in `extension/manifest.json` and `package.json` for every build the user installs; the popup header shows it.
-- Ship builds as a zip of `extension/`, including `extension/lib`, which is not in git.
+- Ship builds by pushing to `main`. Don't send zips unless the user asks (they said git only). `extension/lib` is not in git: the user runs `npm install` after pulling to rebuild it.
 - Keep the README's measured numbers honest. Never claim a number that wasn't measured; WebGPU is still unmeasured here, because there's no GPU in the cloud container.
 - Never bypass DRM, and never save or export media. Ahead mode only reads what the browser already downloads for playback, and only for transcription.
